@@ -59,6 +59,8 @@ import {
 import { SequencePreview } from "./SequencePreview";
 import { TitleControls } from "./TitleControls";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
+import { PasteAttributesDialog } from "./PasteAttributesDialog";
+import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
 import "./sequence.css";
 const STORAGE = "reelcraft-sequence-v1";
@@ -438,6 +440,56 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   };
   const titleText = useRef<HTMLTextAreaElement>(null);
   const [autocap, setAutocap] = useState(false);
+  // Extra clips selected with Ctrl/⌘/Shift-click (paste targets); `selected` stays the one
+  // the inspector shows.
+  const [also, setAlso] = useState<string[]>([]);
+  const selection = [selected, ...also].filter(
+    (id, i, all) => id && all.indexOf(id) === i && sequence.items.some((c) => c.id === id),
+  );
+  const pick = (c: Item, add: boolean) => {
+    if (add && selected && selected !== c.id) {
+      setAlso((a) => (a.includes(c.id) ? a.filter((x) => x !== c.id) : [...a, c.id]));
+      return;
+    }
+    setSelected(c.id);
+    setAlso([]);
+    setSource(c.assetId);
+  };
+  const [copied, setCopied] = useState<Copied | null>(null);
+  const [pasting, setPasting] = useState(false);
+  const copyAttributes = (c: Item) => {
+    setCopied({
+      item: structuredClone(c),
+      name: assetOf(seqRef.current, c).name,
+      fps: seqRef.current.fps,
+    });
+    toast.success(`Copied the attributes of “${assetOf(seqRef.current, c).name}”.`, {
+      description: "Select other clips, then Paste attributes (Ctrl/⌘+Alt+V).",
+    });
+  };
+  // Ctrl/⌘+C copies the selected clip's attributes; Ctrl/⌘+Alt+V opens Paste attributes.
+  // Ignored while typing in a field, so normal copy/paste of text still works.
+  const keyRef = useRef({ copy: () => {}, paste: () => {} });
+  keyRef.current = {
+    copy: () => clip && copyAttributes(clip),
+    paste: () => copied && setPasting(true),
+  };
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.code === "KeyC" && !e.altKey && !e.shiftKey && !window.getSelection()?.toString()) {
+        keyRef.current.copy();
+      } else if (e.code === "KeyV" && e.altKey) {
+        e.preventDefault();
+        keyRef.current.paste();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
   /** Give every auto-caption the look, placement and animation of caption `from`. */
   const restyleCaptions = (from: Item) =>
     commit((s) => {
@@ -854,10 +906,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           disabled={!!busy || !active}
           seekVersion={seekVersion}
           selected={selected}
-          onSelect={(c) => {
-            setSelected(c.id);
-            setSource(c.assetId);
-          }}
+          onSelect={(c) => pick(c, false)}
           onActivate={(c) => {
             if (c.title) requestAnimationFrame(() => titleText.current?.select());
           }}
@@ -962,6 +1011,20 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           {clip ? (
             <fieldset disabled={sequence.tracks.find((t) => t.id === clip.track)?.locked}>
               <h2>{assetOf(sequence, clip).name}</h2>
+              <div className="seq-actions seq-attr-actions">
+                <button type="button" onClick={() => copyAttributes(clip)}>
+                  Copy attributes
+                </button>
+                <button type="button" disabled={!copied} onClick={() => setPasting(true)}>
+                  Paste attributes…
+                </button>
+              </div>
+              {(copied || selection.length > 1) && (
+                <p className="seq-subtle">
+                  {copied ? `Copied: ${copied.name}.` : ""}
+                  {selection.length > 1 ? ` ${selection.length} clips selected.` : ""}
+                </p>
+              )}
               <label className="seq-field">
                 Track
                 <select
@@ -1237,6 +1300,24 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           )}
         </aside>
       </fieldset>
+      {pasting && copied && (
+        <PasteAttributesDialog
+          sequence={sequence}
+          copied={copied}
+          selected={selection}
+          onClose={() => setPasting(false)}
+          onPaste={(ids, groups, stretch) => {
+            let summary = "";
+            commit((s) => {
+              const r = pasteAttributes(s, copied, ids, groups, stretch);
+              summary = pasteSummary(r);
+              return r.sequence;
+            });
+            setPasting(false);
+            if (summary) toast.success(summary);
+          }}
+        />
+      )}
       <section className="seq-timeline">
         {autocap && (
           <AutoCaptionPanel
@@ -1412,7 +1493,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                   .map((c) => (
                     <button
                       key={c.id}
-                      className={`seq-clip ${selected === c.id ? "selected" : ""} ${c.title ? "title" : !files.has(c.assetId) ? "missing" : ""}`}
+                      className={`seq-clip ${selected === c.id ? "selected" : also.includes(c.id) ? "also" : ""} ${c.title ? "title" : !files.has(c.assetId) ? "missing" : ""}`}
                       style={{
                         left: (c.start / sequence.fps) * zoom,
                         width: Math.max(5, (c.frames / sequence.fps) * zoom),
@@ -1430,10 +1511,8 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                           }),
                         )
                       }
-                      onClick={() => {
-                        setSelected(c.id);
-                        setSource(c.assetId);
-                      }}
+                      onClick={(e) => pick(c, e.shiftKey || e.metaKey || e.ctrlKey)}
+                      aria-pressed={selection.includes(c.id)}
                       title={`${assetOf(sequence, c).name} · ${c.frames} frames`}
                     >
                       <span>{assetOf(sequence, c).name}</span>
