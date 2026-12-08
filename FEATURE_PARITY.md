@@ -141,6 +141,17 @@ Verified in Chromium over a colour-bars clip: ＋ Title put a title on V3 at the
 
 Animations, verified in Chromium on "Hello big world" over colour bars: with a 1 s Typewriter in, the first frame showed nothing, 0.5 s showed the left half (same left edge, x 0.306, as the finished line) and 1 s the full line; Word by word showed "Hello" then "Hello big" in place. Rise 0.2 s in sat 0.032 of the frame lower (predicted 0.031), Pop measured 0.344 of the frame wide (predicted 0.345, 88 % of 0.391) and Slide sat 0.044 to the left (predicted 0.043); all settled at the same place. A 0.5 s Fade out was partly transparent a quarter-second before the end and gone on the last frame. A 720p export's half-typed frame matched the preview within 2.79/255 with the same text extent.
 
+## Copy and paste attributes
+
+In Sequence Studio, **Copy attributes** (top of the clip inspector, or **Ctrl/⌘+C** with the timeline or monitor focused) copies the selected clip's settings. Select the clips to change — click one, **Ctrl/⌘/Shift-click** to add more (dashed outline) — and choose **Paste attributes…** (or **Ctrl/⌘+Alt+V**):
+
+- **Settings:** Position, scale & rotation · Crop · Opacity · Fit · Fade in & out · Volume · Colour wheels & curves · Look · Title style (font, size, colours, outline, box — never the words) · Title animation. Keyframes come with their properties and replace the target's keyframes for those properties (a property that isn't animated on the copied clip becomes static). Your ticks are remembered.
+- **Paste to:** the selected clips, every other clip on the copied clip's track, or every video-track clip.
+- **Stretch keyframes to each clip's length** maps the copied clip's animation onto each target's duration; otherwise keyframes keep their frame timing. If the frame rate changed since copying, keyframes and fades are re-timed.
+- Each clip takes only what suits it (an audio clip takes fades and volume, a title takes title style but not a grade); clips on locked tracks and the copied clip itself are skipped, and a message says how many were pasted and skipped. The whole paste is one undo step. The copy is a snapshot, so it still works after the original is edited or deleted. Ctrl/⌘+C inside a text field (or with text selected) is ordinary copy.
+
+Verified in Chromium on three colour-bar clips: clip 1 styled (50 % scale, 15° rotation, X keyed 30 % → 70 %, saturation 0, opacity 70 %) and copied with Ctrl+C; clips 2 and 3 selected with click and Shift-click; Ctrl+Alt+V with Opacity unticked pasted to both — each got the scale, rotation, identical X keyframes and grade while keeping 100 % opacity — and 30 frames into each clip the three pictures measured the same box and were fully grey. One Undo reverted both. Unit tests cover each group, keyframe replacement and stretching, frame-rate changes, titles, audio and locked clips, and the dialog's targets and choices.
+
 ## Auto-captions in Sequence Studio
 
 **Auto-captions** in the timeline toolbar transcribes the sequence on this device (the same Whisper models as the Shorts editor, downloaded once, then offline) and adds each caption as a **title clip**:

@@ -969,3 +969,82 @@
   margin: 4px 0 6px;
   font-size: 11px;
 }
+/* Copy / paste attributes */
+.sequence-studio .seq-clip.also {
+  border: 2px dashed var(--sq-accent);
+}
+.seq-attr-actions {
+  gap: 6px;
+  margin: 0 0 6px;
+}
+.sequence-studio .seq-attr-actions button {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+.seq-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 5, 8, 0.6);
+}
+.seq-dialog {
+  width: min(460px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--sq-line);
+  border-radius: 10px;
+  background: var(--sq-panel);
+  color: var(--sq-text);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+.seq-dialog h2 {
+  font-size: 15px;
+  margin: 0 0 4px;
+}
+.seq-dialog fieldset {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--sq-line);
+  border-radius: 8px;
+}
+.seq-dialog legend {
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--sq-muted);
+  padding: 0 4px;
+}
+.seq-dialog label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 0;
+}
+.seq-dialog label small {
+  color: var(--sq-muted);
+}
+.seq-dialog label.unavailable {
+  opacity: 0.45;
+}
+.seq-paste-groups .seq-actions {
+  margin-top: 6px;
+  gap: 6px;
+}
+.sequence-studio .seq-paste-groups .seq-actions button {
+  padding: 2px 10px;
+  font-size: 11px;
+}
+.seq-paste-stretch {
+  margin-top: 10px;
+}
+.seq-dialog-actions {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
