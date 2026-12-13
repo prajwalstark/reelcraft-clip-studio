@@ -59,6 +59,7 @@ import {
 import { SequencePreview } from "./SequencePreview";
 import { TitleControls } from "./TitleControls";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
+import { SmartCutPanel } from "./SmartCutPanel";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
@@ -380,11 +381,12 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   }, [sequence]);
   // Rapid edits to the same control (e.g. dragging a colour wheel) share one undo step.
   const lastCommit = useRef({ key: "", at: 0 });
-  const commit = (fn: (s: Sequence) => Sequence, key?: string) => {
+  /** Apply an edit (undoable). Returns whether anything changed; errors are shown as a toast. */
+  const commit = (fn: (s: Sequence) => Sequence, key?: string): boolean => {
     try {
       const old = seqRef.current,
         next = fn(old);
-      if (next === old) return;
+      if (next === old) return false;
       const now = Date.now();
       // A monitor drag ("drag:…" keys are unique per gesture) is one step however long it takes.
       const merge =
@@ -396,8 +398,10 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       setRedo([]);
       seqRef.current = next;
       setSequence(next);
+      return true;
     } catch (e) {
       toast.error(errorText(e));
+      return false;
     }
   };
   /** Restore files for `assets` from this browser's storage (matching name, size and date). */
@@ -440,6 +444,12 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   };
   const titleText = useRef<HTMLTextAreaElement>(null);
   const [autocap, setAutocap] = useState(false);
+  const [smartcut, setSmartcut] = useState(false);
+  /** Smart cut's proposed cuts, drawn over the clip on the timeline while reviewing. */
+  const [cutPreview, setCutPreview] = useState<{
+    itemId: string;
+    ranges: [number, number][];
+  } | null>(null);
   // Extra clips selected with Ctrl/⌘/Shift-click (paste targets); `selected` stays the one
   // the inspector shows.
   const [also, setAlso] = useState<string[]>([]);
@@ -1319,6 +1329,17 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         />
       )}
       <section className="seq-timeline">
+        {smartcut && (
+          <SmartCutPanel
+            sequence={sequence}
+            files={files}
+            clip={clip}
+            apply={(edit) => commit(edit)}
+            onSeek={seek}
+            onPreview={setCutPreview}
+            onClose={() => setSmartcut(false)}
+          />
+        )}
         {autocap && (
           <AutoCaptionPanel
             sequence={sequence}
@@ -1360,9 +1381,23 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               disabled={!!busy}
               aria-pressed={autocap}
               aria-expanded={autocap}
-              onClick={() => setAutocap((v) => !v)}
+              onClick={() => {
+                setAutocap((v) => !v);
+                setSmartcut(false);
+              }}
             >
               Auto-captions
+            </button>
+            <button
+              disabled={!!busy}
+              aria-pressed={smartcut}
+              aria-expanded={smartcut}
+              onClick={() => {
+                setSmartcut((v) => !v);
+                setAutocap(false);
+              }}
+            >
+              Smart cut
             </button>
             <button
               disabled={!!busy || !clip}
@@ -1517,6 +1552,18 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                     >
                       <span>{assetOf(sequence, c).name}</span>
                       <Waveform asset={assetOf(sequence, c)} item={c} fps={sequence.fps} />
+                      {cutPreview?.itemId === c.id &&
+                        cutPreview.ranges.map(([a, b]) => (
+                          <i
+                            key={`${a}-${b}`}
+                            className="seq-cutmark"
+                            aria-hidden="true"
+                            style={{
+                              left: ((a - c.start) / sequence.fps) * zoom,
+                              width: Math.max(2, ((b - a) / sequence.fps) * zoom),
+                            }}
+                          />
+                        ))}
                       {keyOffsets(c).map((f) => (
                         <i
                           key={f}

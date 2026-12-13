@@ -70,7 +70,7 @@ export interface AutoCaptionOptions {
 export type JobStatus =
   "idle" | "loading" | "decoding" | "transcribing" | "done" | "error" | "canceled";
 /** Which editor started the job (one transcription runs at a time across the app). */
-export type JobOwner = "shorts" | "sequence";
+export type JobOwner = "shorts" | "sequence" | "smartcut";
 export interface AutoCaptionJob {
   status: JobStatus;
   owner?: JobOwner | undefined;
