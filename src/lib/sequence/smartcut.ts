@@ -213,8 +213,31 @@ export function findCuts(
     else if (opts.retakes && next && n && n === norm(next.text) && next.start - w.end < 0.6)
       add("repeat", left, Math.min(next.start, right), w.text);
   }
-  return cuts.sort((a, b) => a.start - b.start);
+  cuts.sort((a, b) => a.start - b.start);
+  // Two cuts with only a sliver of silence between them become one, so no tiny leftover clip
+  // is left behind (e.g. the padding between a pause and the retake that follows it).
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const a = cuts[i]!,
+      b = cuts[i + 1]!;
+    if (
+      b.start > a.end &&
+      b.start - a.end < SLIVER &&
+      !ws.some((w) => w.end > a.end && w.start < b.start)
+    )
+      a.end = b.start;
+  }
+  return cuts;
 }
+
+/** Gaps between cuts shorter than this (seconds, with no words in them) are closed. */
+const SLIVER = 0.25;
+
+/** m:ss.s for cut lists. */
+export const clock = (sec: number) => {
+  const m = Math.floor(sec / 60),
+    s = sec - m * 60;
+  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+};
 
 /**
  * Other tracks with media running while `c` plays, and whether each looks recorded together
