@@ -60,6 +60,7 @@ import { SequencePreview } from "./SequencePreview";
 import { TitleControls } from "./TitleControls";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
 import { SmartCutPanel } from "./SmartCutPanel";
+import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
@@ -700,6 +701,27 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             }
           >
             Export sequence ↗
+          </button>
+          <button
+            disabled={!!busy || !sequence.items.some((c) => !c.title)}
+            title="Final Cut Pro 7 XML for Adobe Premiere Pro (File › Import) and DaVinci Resolve (File › Import › Timeline)"
+            onClick={() => {
+              const r = sequenceToFcpXml(sequence, resolution);
+              download(
+                new Blob([r.xml], { type: "application/xml" }),
+                `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.xml`,
+              );
+              toast.success(`Exported ${r.clips} clips for Premiere Pro / DaVinci Resolve.`, {
+                description: [
+                  "Put the .xml next to your media files, import it, then relink the media when asked.",
+                  ...(r.notes.length ? ["Not carried over:", ...r.notes.map((n) => `• ${n}`)] : []),
+                ].join("\n"),
+                duration: 12000,
+                className: "seq-toast-multiline",
+              });
+            }}
+          >
+            Export XML (Premiere/Resolve)
           </button>
         </div>
       </header>

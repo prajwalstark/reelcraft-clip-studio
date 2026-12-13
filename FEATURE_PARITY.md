@@ -141,6 +141,17 @@ Verified in Chromium over a colour-bars clip: ＋ Title put a title on V3 at the
 
 Animations, verified in Chromium on "Hello big world" over colour bars: with a 1 s Typewriter in, the first frame showed nothing, 0.5 s showed the left half (same left edge, x 0.306, as the finished line) and 1 s the full line; Word by word showed "Hello" then "Hello big" in place. Rise 0.2 s in sat 0.032 of the frame lower (predicted 0.031), Pop measured 0.344 of the frame wide (predicted 0.345, 88 % of 0.391) and Slide sat 0.044 to the left (predicted 0.043); all settled at the same place. A 0.5 s Fade out was partly transparent a quarter-second before the end and gone on the last frame. A 720p export's half-typed frame matched the preview within 2.79/255 with the same text extent.
 
+## Export to Premiere Pro and DaVinci Resolve
+
+**Export XML (Premiere/Resolve)** in Sequence Studio's header saves the timeline as Final Cut Pro 7 XML, the interchange format both editors import, so you can finish the edit there:
+
+- **Premiere Pro:** File › Import, choose the `.xml`. **DaVinci Resolve:** File › Import › Timeline, choose the `.xml`.
+- **Relinking:** the browser never sees folders, so each clip points at its file *name*. Keep the `.xml` with your media; when the editor shows the media as offline, use Premiere's *Link Media* (or Resolve's *Relink*) and point it at that folder — files are matched by name.
+- **What comes across:** every clip with its exact source in/out points on its track (V1–V3, A1–A3); still images; each video clip's sound, linked to its picture; crossfades as a centred Cross Dissolve (and a Cross Fade on the sound); clip volume (as Audio Levels) and opacity; muted/hidden and locked tracks; the frame rate and frame size of the chosen export resolution. Clips that overlap on one track are placed on an extra track, because the format can't overlap clips. Titles become sequence markers carrying their text, over the time they were on screen.
+- **What doesn't (yet), and the export says how many clips are affected:** position, scale and rotation; crop; keyframes (a keyframed value exports as its value at the clip's start); colour grades and looks (apply the same LUT there); fades in/out; title styling.
+
+Verified by reading the exported XML back with OpenTimelineIO's Final Cut Pro 7 importer: a project with a 15-frame crossfade, a gap, overlapping overlays, a still image, a muted music bed, a quieter clip and a title came back with every clip, gap and transition at the right timeline frames and source frames (the dissolve centred on the cut with both clips' handles), the files referenced once with escaped names, and the title as a marker. In Chromium, the button downloaded `<project>.xml` and the same read-back matched the timeline. Unit tests check the structure: the transition pattern (`-1` on the joined edges), lanes for overlaps, links between picture and sound, filters, mutes, markers and escaping. Not yet tried in Premiere Pro or Resolve themselves.
+
 ## Smart cut
 
 **Smart cut** (Sequence Studio timeline toolbar) cleans up a talking clip the way an editor's first pass would: select a clip with speech and choose **Find cuts**. It transcribes that clip's own audio on this device (the same Whisper models as auto-captions) and measures its loudness, then proposes cuts for:

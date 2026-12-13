@@ -1141,3 +1141,7 @@
   white-space: nowrap;
   color: var(--sq-text);
 }
+/* Multi-line toast descriptions (export notes) */
+.seq-toast-multiline [data-description] {
+  white-space: pre-line;
+}
