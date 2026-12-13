@@ -3,6 +3,7 @@ import { readGradable } from "@/lib/reelforge/grading/job";
 import type { ColorGrade } from "@/lib/reelforge/grading/primaries";
 import { type Enhancement, validEnhancement } from "./enhancer";
 import { DEFAULT_TITLE, type Title, readTitle, titleLayout, titleName } from "./titles";
+import { type Note, mapNotes, readNotes } from "./notes";
 import {
   MAX_CROP,
   type Keyframes,
@@ -85,6 +86,8 @@ export interface Sequence {
   tracks: Track[];
   items: Item[];
   enhancement?: Enhancement;
+  /** Notes pinned to moments of the timeline. */
+  notes?: Note[] | undefined;
 }
 export const id = () => crypto.randomUUID();
 export const fresh = (): Sequence => ({
@@ -571,6 +574,7 @@ export function changeFps(s: Sequence, fps: 24 | 30): Sequence {
   return cleanTransitions({
     ...s,
     fps,
+    notes: mapNotes(s.notes, (f) => f * ratio),
     items: s.items.map((c) => ({
       ...c,
       start: Math.round(c.start * ratio),
@@ -692,5 +696,8 @@ export function parseSequence(value: unknown): Sequence {
     const title = c.title ? readTitle(c.title) : null;
     return { ...rest, ...readGradable(c), ...(keys ? { keys } : {}), ...(title ? { title } : {}) };
   });
+  const notes = readNotes(s.notes);
+  if (notes) clean.notes = notes;
+  else delete clean.notes;
   return cleanTransitions(clean);
 }

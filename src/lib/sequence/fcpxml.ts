@@ -245,6 +245,17 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
   ])
     if (line) notes.push(line);
 
+  // Notes become point markers (no out point), so review comments reach the editor too.
+  for (const n of s.notes ?? []) {
+    const first =
+      n.text
+        .split("\n")
+        .find((l) => l.trim())
+        ?.trim() ?? "Note";
+    markers.push(
+      `<marker>${tag("name", `${n.done ? "✓ " : ""}${first}`.slice(0, 80))}${tag("comment", `Note: ${n.text.replace(/\n/g, " / ")}`)}${tag("in", n.frame)}${tag("out", -1)}</marker>`,
+    );
+  }
   const clipsCount = s.items.filter((c) => !c.title).length;
   const xml =
     `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4">` +
