@@ -1145,3 +1145,114 @@
 .seq-toast-multiline [data-description] {
   white-space: pre-line;
 }
+/* Timeline notes */
+.sequence-studio .seq-ruler .seq-notepin {
+  position: absolute;
+  top: 2px;
+  width: 12px;
+  height: 14px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px 6px 6px 0;
+  transform: rotate(-45deg);
+  background: #ffcf4a;
+  box-shadow: 0 0 0 1px #0b0d12;
+  cursor: pointer;
+}
+.sequence-studio .seq-ruler .seq-notepin.done {
+  background: #7d8496;
+}
+.seq-note-banner {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+  z-index: 2;
+}
+.sequence-studio .seq-note-banner button {
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 207, 74, 0.6);
+  border-radius: 6px;
+  background: rgba(11, 13, 18, 0.86);
+  color: var(--sq-text);
+  font-size: 12px;
+  text-align: left;
+  pointer-events: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.seq-notes-bar {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+.seq-notes-export {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.seq-notes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--sq-line);
+  border-radius: 6px;
+}
+.seq-notes-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--sq-line);
+}
+.seq-notes-list li:last-child {
+  border-bottom: 0;
+}
+.seq-notes-list li.here {
+  background: rgba(255, 207, 74, 0.07);
+}
+.seq-notes-list li.done textarea {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+.seq-notes-list textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sq-text);
+  background: #222631;
+  border: 1px solid #353c4d;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.seq-note-done {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--sq-muted);
+  padding-top: 4px;
+}
+.sequence-studio .seq-notes-list button {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+.seq-note-banner strong {
+  color: #ffcf4a;
+  font-weight: 600;
+  margin-right: 4px;
+}

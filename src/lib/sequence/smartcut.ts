@@ -3,6 +3,7 @@
 // plus the clip's loudness; applying the cuts is a pure timeline edit (one undo step).
 import type { Word } from "@/lib/reelforge/autocaption-core";
 import { splitKeys } from "./keyframes";
+import { mapNotes } from "./notes";
 import {
   type Item,
   type Sequence,
@@ -363,5 +364,7 @@ export function applyCuts(
       `These cuts would split the timeline into ${items.length} clips (limit 200). Untick some short cuts or raise the pause length.`,
     );
   const removedFrames = ranges.reduce((t, [a, b]) => t + b - a, 0);
-  return { sequence: cleanTransitions({ ...s, items }), removedFrames, pieces };
+  // Notes move with the timeline; one inside a cut lands where the cut was.
+  const notes = mapNotes(s.notes, map);
+  return { sequence: cleanTransitions({ ...s, items, notes }), removedFrames, pieces };
 }

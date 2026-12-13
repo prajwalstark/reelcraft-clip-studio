@@ -61,6 +61,8 @@ import { TitleControls } from "./TitleControls";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
 import { SmartCutPanel } from "./SmartCutPanel";
 import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
+import { NotesPanel } from "./NotesPanel";
+import { addNote, notesAt, sortNotes, timecode } from "@/lib/sequence/notes";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
@@ -331,6 +333,9 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     [source, setSource] = useState(""),
     [frame, setFrame] = useState(0);
   const [seekVersion, setSeekVersion] = useState(0);
+  // The playhead for handlers that outlive a render (keyboard shortcuts).
+  const frameRef = useRef(frame);
+  frameRef.current = frame;
   const seek = (next: number) => {
     setFrame(next);
     setSeekVersion((v) => v + 1);
@@ -446,6 +451,28 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   const titleText = useRef<HTMLTextAreaElement>(null);
   const [autocap, setAutocap] = useState(false);
   const [smartcut, setSmartcut] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [focusNote, setFocusNote] = useState<string | null>(null);
+  /** Pin a note at the playhead, open the notes panel and put the cursor in it. */
+  const newNote = () => {
+    let added = "";
+    const ok = commit((s) => {
+      const r = addNote(s.notes, frameRef.current);
+      added = r.note.id;
+      return { ...s, notes: r.notes };
+    });
+    if (!ok) return;
+    setNotesOpen(true);
+    setSmartcut(false);
+    setAutocap(false);
+    setFocusNote(added);
+  };
+  const openNote = (noteId: string) => {
+    setNotesOpen(true);
+    setSmartcut(false);
+    setAutocap(false);
+    setFocusNote(noteId);
+  };
   /** Smart cut's proposed cuts, drawn over the clip on the timeline while reviewing. */
   const [cutPreview, setCutPreview] = useState<{
     itemId: string;
@@ -480,16 +507,23 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   };
   // Ctrl/⌘+C copies the selected clip's attributes; Ctrl/⌘+Alt+V opens Paste attributes.
   // Ignored while typing in a field, so normal copy/paste of text still works.
-  const keyRef = useRef({ copy: () => {}, paste: () => {} });
+  const keyRef = useRef({ copy: () => {}, paste: () => {}, note: () => {} });
   keyRef.current = {
     copy: () => clip && copyAttributes(clip),
     paste: () => copied && setPasting(true),
+    note: newNote,
   };
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t?.closest("input, textarea, select, [contenteditable='true']")) return;
+      // N pins a note at the playhead.
+      if (e.code === "KeyN" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        keyRef.current.note();
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey)) return;
       if (e.code === "KeyC" && !e.altKey && !e.shiftKey && !window.getSelection()?.toString()) {
         keyRef.current.copy();
@@ -939,6 +973,8 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           seekVersion={seekVersion}
           selected={selected}
           onSelect={(c) => pick(c, false)}
+          banner={notesAt(sequence.notes, frame, sequence.fps * 2)}
+          onBanner={openNote}
           onActivate={(c) => {
             if (c.title) requestAnimationFrame(() => titleText.current?.select());
           }}
@@ -1351,6 +1387,18 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         />
       )}
       <section className="seq-timeline">
+        {notesOpen && (
+          <NotesPanel
+            sequence={sequence}
+            frame={frame}
+            focus={focusNote}
+            onFocused={() => setFocusNote(null)}
+            change={(notes, key) => commit((s) => ({ ...s, notes }), key)}
+            onSeek={seek}
+            onAdd={newNote}
+            onClose={() => setNotesOpen(false)}
+          />
+        )}
         {smartcut && (
           <SmartCutPanel
             sequence={sequence}
@@ -1406,6 +1454,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               onClick={() => {
                 setAutocap((v) => !v);
                 setSmartcut(false);
+                setNotesOpen(false);
               }}
             >
               Auto-captions
@@ -1417,9 +1466,26 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               onClick={() => {
                 setSmartcut((v) => !v);
                 setAutocap(false);
+                setNotesOpen(false);
               }}
             >
               Smart cut
+            </button>
+            <button disabled={!!busy} title="Pin a note at the playhead (N)" onClick={newNote}>
+              ＋ Note
+            </button>
+            <button
+              disabled={!!busy}
+              aria-pressed={notesOpen}
+              aria-expanded={notesOpen}
+              onClick={() => {
+                setNotesOpen((v) => !v);
+                setSmartcut(false);
+                setAutocap(false);
+              }}
+            >
+              Notes
+              {sequence.notes?.length ? ` (${sequence.notes.filter((n) => !n.done).length})` : ""}
             </button>
             <button
               disabled={!!busy || !clip}
@@ -1467,6 +1533,20 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 >
                   {i * 5}s
                 </button>
+              ))}
+              {sortNotes(sequence.notes ?? []).map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  className={`seq-notepin ${n.done ? "done" : ""}`}
+                  style={{ left: (n.frame / sequence.fps) * zoom }}
+                  title={`${timecode(n.frame, sequence.fps)} · ${n.text.trim() || "Empty note"}`}
+                  aria-label={`Note at ${timecode(n.frame, sequence.fps)}: ${n.text.trim() || "empty"}`}
+                  onClick={() => {
+                    seek(n.frame);
+                    openNote(n.id);
+                  }}
+                />
               ))}
             </div>
           </div>

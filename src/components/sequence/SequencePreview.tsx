@@ -15,6 +15,8 @@ export function SequencePreview({
   onSelect,
   onTransform,
   onActivate,
+  banner,
+  onBanner,
 }: {
   sequence: Sequence;
   files: Files;
@@ -27,6 +29,9 @@ export function SequencePreview({
   onSelect?: TransformProps["onSelect"] | undefined;
   onTransform?: TransformProps["onTransform"] | undefined;
   onActivate?: TransformProps["onActivate"] | undefined;
+  /** Notes to show over the picture at this moment; clicking one opens it. */
+  banner?: { id: string; text: string }[] | undefined;
+  onBanner?: ((id: string) => void) | undefined;
 }) {
   const [quality, setQuality] = useState<360 | 720>(360);
   const latest = useRef(sequence);
@@ -245,6 +250,15 @@ export function SequencePreview({
       </div>
       <div className="seq-screen">
         <canvas ref={canvas} aria-label="Sequence program preview" />
+        {!!banner?.length && (
+          <div className="seq-note-banner" aria-live="polite">
+            {banner.map((n) => (
+              <button key={n.id} type="button" onClick={() => onBanner?.(n.id)}>
+                <strong>Note</strong> {n.text.trim() || "Empty note"}
+              </button>
+            ))}
+          </div>
+        )}
         {onSelect && onTransform && box && box.width > 0 && sequence.items.length > 0 && (
           <div
             className="seq-xform-frame"
