@@ -51,7 +51,8 @@ describe("findCuts", () => {
       1.3,
     );
     expect(kinds(cuts)).toEqual(["filler", "repeat"]);
-    expect([r2(cuts[0]!.start), r2(cuts[0]!.end)]).toEqual([0.31, 0.64]);
+    // The filler cut runs on to the stutter cut: only 0.02 s of silence was between them.
+    expect([r2(cuts[0]!.start), r2(cuts[0]!.end)]).toEqual([0.31, 0.66]);
     expect([r2(cuts[1]!.start), r2(cuts[1]!.end)]).toEqual([0.66, 0.84]);
     expect(
       findCuts(W("um@0-0.3", "ok@0.4-0.7"), 0.7, { ...DEFAULT_CUT_OPTIONS, fillers: false }),
@@ -80,6 +81,26 @@ describe("findCuts", () => {
     expect(kinds(findCuts(words, 3.3, { ...DEFAULT_CUT_OPTIONS, retakes: false }))).toEqual([
       "silence",
     ]);
+  });
+  it("joins cuts separated only by a sliver of silence", () => {
+    // A long pause right before a restarted sentence: the pause ends `padding` before the
+    // retake, which starts `padding / 2` before it — leaving 0.075 s between them.
+    const words = W(
+      "Hi.@0-0.3",
+      "Today@2.5-2.8",
+      "I@2.85-2.95",
+      "want@3.0-3.3.",
+      "Today@4.0-4.3",
+      "I@4.35-4.45",
+      "want@4.5-4.8",
+      "this@4.85-5.1",
+    );
+    const cuts = findCuts(words, 5.1);
+    expect(cuts.map((c) => c.kind)).toEqual(["silence", "retake"]);
+    expect(cuts[0]!.end).toBeCloseTo(cuts[1]!.start, 9);
+    // …but never across a word.
+    const apart = findCuts(W("a@0-0.3", "b@1.2-1.3", "c@2.2-2.5"), 2.5);
+    expect(apart.every((c, i) => i === 0 || c.start > apart[i - 1]!.end)).toBe(true);
   });
   it("treats a clip with no speech as one pause", () => {
     expect(findCuts([], 2).map((c) => [c.kind, c.start, c.end])).toEqual([["silence", 0, 2]]);

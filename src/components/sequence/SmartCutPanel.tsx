@@ -18,6 +18,7 @@ import {
   type CutKind,
   type CutOptions,
   applyCuts,
+  clock,
   companionTracks,
   findCuts,
   removedSeconds,
@@ -26,11 +27,6 @@ import { type Analysis, analyseClip, cannotAnalyse, stillValid } from "@/lib/seq
 
 const KINDS: CutKind[] = ["silence", "filler", "repeat", "retake"];
 const cutKey = (c: Cut) => `${c.kind}:${c.start.toFixed(3)}`;
-export const clock = (sec: number) => {
-  const m = Math.floor(sec / 60),
-    s = sec - m * 60;
-  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
-};
 
 function usePref<T extends string>(key: string, initial: T, allowed: readonly string[]) {
   const [v, setV] = useState<T>(initial);

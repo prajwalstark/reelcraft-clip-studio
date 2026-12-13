@@ -141,6 +141,22 @@ Verified in Chromium over a colour-bars clip: ＋ Title put a title on V3 at the
 
 Animations, verified in Chromium on "Hello big world" over colour bars: with a 1 s Typewriter in, the first frame showed nothing, 0.5 s showed the left half (same left edge, x 0.306, as the finished line) and 1 s the full line; Word by word showed "Hello" then "Hello big" in place. Rise 0.2 s in sat 0.032 of the frame lower (predicted 0.031), Pop measured 0.344 of the frame wide (predicted 0.345, 88 % of 0.391) and Slide sat 0.044 to the left (predicted 0.043); all settled at the same place. A 0.5 s Fade out was partly transparent a quarter-second before the end and gone on the last frame. A 720p export's half-typed frame matched the preview within 2.79/255 with the same text extent.
 
+## Smart cut
+
+**Smart cut** (Sequence Studio timeline toolbar) cleans up a talking clip the way an editor's first pass would: select a clip with speech and choose **Find cuts**. It transcribes that clip's own audio on this device (the same Whisper models as auto-captions) and measures its loudness, then proposes cuts for:
+
+- **Pauses** — dead air before the first word, between sentences and after the last word, longer than *Cut pauses longer than* (default 0.6 s). *Keep around speech* (default 0.15 s) leaves breathing room so words aren't clipped. A pause is only cut if it is actually quiet — a laugh, music or a sound effect between words stays.
+- **Filler words** — um, uh, erm, hmm… (only when the model writes them down; Whisper often leaves them out).
+- **Stutters** — a word said twice in a row ("I I think").
+- **Retakes** — a sentence started again within a few seconds with the same opening words: the earlier attempt is cut and the last take kept.
+
+Review before anything changes: every proposed cut is listed with its time, length and the words it removes, ticked by default; untick any to keep it, tick or untick a whole type at once, and click a time to jump there. The chosen cuts are drawn over the clip on the timeline, and the panel shows how much time they remove. Changing a setting re-plans the cuts instantly without transcribing again.
+
+**Apply** removes the cuts in one undo step: the clip becomes one piece per kept stretch (each still in sync with its source, keyframes and fades preserved) and everything after closes up. Clips on other tracks that run with the clip — a separate microphone, a screen recording — can be cut the same way so they stay in sync (*Also cut, to stay in sync*; tracks whose clip starts with this one are ticked by default, a music bed isn't). Titles and captions move with the timeline, and ones wholly inside a cut are removed. The clip limit (200) applies.
+
+Verified in Chromium with the real Accurate model on a generated 24.8 s talking clip with five long pauses and one restarted sentence: Find cuts took 13 s and proposed the four pauses (0:03.1 for 2.0 s, 0:11.2, 0:18.1 and the 1.6 s tail) plus the retake ("Today I want to show you." cut, the full second take kept). Applying turned the clip into four pieces, each in sync with its source (0:24.7 → 0:15.2), and ffmpeg's silence detection found no silence of 0.5 s or more in the 720p export, against five in the original. Undo restored the single clip. Unit tests cover pause padding, the loudness check (a noisy pause is kept), fillers, stutters, retakes, joining cuts separated by a sliver of silence, companion tracks, titles, keyframes and the clip limit.
+
+
 ## Copy and paste attributes
 
 In Sequence Studio, **Copy attributes** (top of the clip inspector, or **Ctrl/⌘+C** with the timeline or monitor focused) copies the selected clip's settings. Select the clips to change — click one, **Ctrl/⌘/Shift-click** to add more (dashed outline) — and choose **Paste attributes…** (or **Ctrl/⌘+Alt+V**):
