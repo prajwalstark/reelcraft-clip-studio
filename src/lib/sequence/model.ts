@@ -88,6 +88,8 @@ export interface Sequence {
   enhancement?: Enhancement;
   /** Notes pinned to moments of the timeline. */
   notes?: Note[] | undefined;
+  /** The brand kit (kept in this browser) new titles and captions use. */
+  brandKitId?: string | undefined;
 }
 export const id = () => crypto.randomUUID();
 export const fresh = (): Sequence => ({
@@ -699,5 +701,7 @@ export function parseSequence(value: unknown): Sequence {
   const notes = readNotes(s.notes);
   if (notes) clean.notes = notes;
   else delete clean.notes;
+  if (typeof s.brandKitId !== "string" || !/^[A-Za-z0-9-]{1,40}$/.test(s.brandKitId))
+    delete clean.brandKitId;
   return cleanTransitions(clean);
 }

@@ -20,6 +20,7 @@ export function TitleControls({
   onPreset,
   textRef,
   onApplyToCaptions,
+  brandFont,
 }: {
   title: Title;
   onChange: (patch: Partial<Title>, key: string) => void;
@@ -27,6 +28,8 @@ export function TitleControls({
   textRef?: Ref<HTMLTextAreaElement> | undefined;
   /** For auto-captions: give every caption this look, position and animation. */
   onApplyToCaptions?: (() => void) | undefined;
+  /** The project's brand kit font, offered in the font list. */
+  brandFont?: { family: string; label: string } | undefined;
 }) {
   const id = useId();
   const slider = (
@@ -88,9 +91,20 @@ export function TitleControls({
         <label className="seq-field">
           Font
           <select
-            value={title.font}
-            onChange={(e) => onChange({ font: e.target.value as Title["font"] }, "font")}
+            value={title.brandFont ? "brand" : title.font}
+            onChange={(e) =>
+              e.target.value === "brand"
+                ? brandFont && onChange({ brandFont: brandFont.family }, "font")
+                : onChange({ font: e.target.value as Title["font"], brandFont: undefined }, "font")
+            }
           >
+            {(brandFont || title.brandFont) && (
+              <option value="brand">
+                {brandFont && title.brandFont !== undefined && title.brandFont !== brandFont.family
+                  ? "Another kit's font"
+                  : `Brand · ${brandFont?.label ?? "kit font (not in this browser)"}`}
+              </option>
+            )}
             {FONTS.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.label}

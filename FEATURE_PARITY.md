@@ -141,6 +141,17 @@ Verified in Chromium over a colour-bars clip: ＋ Title put a title on V3 at the
 
 Animations, verified in Chromium on "Hello big world" over colour bars: with a 1 s Typewriter in, the first frame showed nothing, 0.5 s showed the left half (same left edge, x 0.306, as the finished line) and 1 s the full line; Word by word showed "Hello" then "Hello big" in place. Rise 0.2 s in sat 0.032 of the frame lower (predicted 0.031), Pop measured 0.344 of the frame wide (predicted 0.345, 88 % of 0.391) and Slide sat 0.044 to the left (predicted 0.043); all settled at the same place. A 0.5 s Fade out was partly transparent a quarter-second before the end and gone on the last frame. A 720p export's half-typed frame matched the preview within 2.79/255 with the same text extent.
 
+## Brand kits
+
+A **brand kit** holds a channel's colours, font and logo, and Sequence Studio puts them into every title, caption and logo bug. Open **Brand kit** in the timeline toolbar:
+
+- **Kits:** **New kit…** makes one (name it after your channel); make as many as you have channels. Kits are kept in this browser, like the looks library; each project remembers which kit it uses (*Kit for this project*), and the toolbar button shows it.
+- **In a kit:** colours for **Text**, **Boxes** (lower thirds, boxed captions), **Accent** (labels) and **Outline**; a **Font** — one of the built-in fonts, or **your own font file** (.woff2, .woff, .ttf or .otf, up to 5 MB) with the built-in one as fallback; and a **Logo** (PNG, JPEG, WebP, SVG or GIF) with its corner, size and opacity. A live preview shows the kit's title styles and logo.
+- **Using it:** with a kit chosen, **＋ Title**, the title **presets** (Lower third in the box colour, Label in the accent) and **Auto-captions** use its font and colours. In the title panel the font list offers the kit's own font. **Apply to all titles & captions** restyles every existing title (on unlocked tracks), keeping each one's size, position and animation. **Add logo to video** puts the logo on the highest free video track for the whole sequence, in its corner at its size and opacity — an ordinary clip you can move, resize or trim.
+- A project opened in a browser without its kit keeps its titles' colours; titles that used the kit's own font fall back to the built-in font until the kit is recreated.
+
+Verified in Chromium: a new kit with yellow text, a navy box colour, the Lobster font (uploaded as .woff2) and a logo PNG; ＋ Title came out in the kit's font and colour — the program monitor showed it in Lobster, and switching the title to Instrument Sans changed it, confirming the uploaded font is what's drawn; the Lower third preset used the navy box; Add logo to video put the logo on the free V2 track at the top-right for the whole sequence at 90 % opacity; after changing the text colour, Apply to all recoloured the titles; and after a reload the kit, the project's choice and the brand font were all still there. Unit tests cover kit validation, title/preset/caption styling, brand-font fallback, logo placement and the IndexedDB library.
+
 ## Timeline notes
 
 Pin review notes to moments of a Sequence Studio timeline — "cut the pause here", "lower third too big" — and work through them:

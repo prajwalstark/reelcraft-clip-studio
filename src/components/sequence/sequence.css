@@ -1256,3 +1256,48 @@
   font-weight: 600;
   margin-right: 4px;
 }
+/* Brand kit */
+.seq-brand-bar {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.seq-brand-bar .seq-field {
+  min-width: 200px;
+  margin: 0;
+}
+.seq-brand-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0 12px;
+  margin: 8px 0;
+}
+.seq-brand-grid .seq-actions {
+  gap: 6px;
+}
+.seq-brand-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--sq-line);
+  border-radius: 8px;
+  background: repeating-conic-gradient(#3a3f4b 0 25%, #2b2f38 0 50%) 0 0 / 16px 16px;
+}
+.seq-brand-preview span {
+  font-size: 18px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+.seq-brand-preview span:first-child {
+  font-size: 26px;
+  font-weight: 800;
+  padding: 0;
+}
+.seq-brand-preview img {
+  max-height: 44px;
+  max-width: 140px;
+  margin-left: auto;
+}
