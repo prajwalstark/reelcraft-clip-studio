@@ -144,6 +144,21 @@ it("animates the mask with keys at the playhead (source time)", () => {
   expect(screen.getByRole("slider", { name: "Mask X" })).toHaveValue(
     String((DEFAULT_MASK.x + 0.9) / 2),
   );
+  // Easing is set on the key a segment leaves; the last key has nothing to ease into.
+  expect(screen.queryByLabelText("Mask key easing")).toBeNull(); // not on a key
+  act(() => seek(3));
+  expect(screen.queryByLabelText("Mask key easing")).toBeNull();
+  act(() => seek(1));
+  fireEvent.change(screen.getByLabelText("Mask key easing"), { target: { value: "smooth" } });
+  expect(mask().keys![0]!.ease).toBe("smooth");
+  act(() => seek(1.5));
+  expect(
+    Number((screen.getByRole("slider", { name: "Mask X" }) as HTMLInputElement).value),
+  ).toBeCloseTo(DEFAULT_MASK.x + (0.9 - DEFAULT_MASK.x) * 0.15625, 6);
+  act(() => seek(1));
+  fireEvent.change(screen.getByLabelText("Mask key easing"), { target: { value: "linear" } });
+  expect(mask().keys![0]).not.toHaveProperty("ease");
+  act(() => seek(2));
   // Navigation jumps the playhead to keys.
   fireEvent.click(screen.getByRole("button", { name: "Previous mask key" }));
   expect(getState().rt.time).toBe(1);

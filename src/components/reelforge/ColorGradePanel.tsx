@@ -33,11 +33,13 @@ import {
   maskAnimated,
   maskAt,
   maskKeyAt,
+  withMaskEase,
   withMaskKey,
   withoutMaskKey,
   type GradeMask,
 } from "@/lib/reelforge/grading/mask";
 import { applyTrack, type TrackFollow } from "@/lib/reelforge/grading/track";
+import { EASES, type Ease } from "@/lib/sequence/keyframes";
 import { trackMask, type TrackResult } from "@/lib/reelforge/grading/track-run";
 import {
   maskEditTarget,
@@ -847,6 +849,22 @@ function MaskControls({
                 >
                   ▶
                 </Button>
+                {keyHere && mask.keys!.some((k) => k.t > keyHere.t) && (
+                  // How the mask moves from this key to the next.
+                  <select
+                    aria-label="Mask key easing"
+                    title="How the mask moves from this key to the next"
+                    className="rounded border bg-background px-1.5 py-1 text-[11px]"
+                    value={keyHere.ease ?? "linear"}
+                    onChange={(e) => onChange(withMaskEase(mask, t!, e.target.value as Ease))}
+                  >
+                    {EASES.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <span className="text-[11px] text-muted-foreground">
                   {keyCount ? `${keyCount} key${keyCount === 1 ? "" : "s"}` : "Not animated"}
                 </span>
