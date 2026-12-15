@@ -45,9 +45,23 @@ const isDecodedFrame = (v: FrameSource): v is DecodedFrame =>
   typeof (v as Partial<DecodedFrame>).draw === "function";
 
 /** Where the source picture is drawn on the output frame at time `t` (framing plus template zoom). */
-export function pictureLayout(iw: number, ih: number, outW: number, outH: number, framing: Framing, t: number, clip?: Clip) {
+export function pictureLayout(
+  iw: number,
+  ih: number,
+  outW: number,
+  outH: number,
+  framing: Framing,
+  t: number,
+  clip?: Clip,
+) {
   const motion = clip ? templateFrame(clip, t) : null;
-  return computeLayout(iw, ih, outW, outH, motion ? { ...framing, zoom: framing.zoom * motion.zoom } : framing);
+  return computeLayout(
+    iw,
+    ih,
+    outW,
+    outH,
+    motion ? { ...framing, zoom: framing.zoom * motion.zoom } : framing,
+  );
 }
 
 export function drawFrame(
@@ -77,7 +91,7 @@ export function drawFrame(
     ctx.restore();
     // Colour grade (wheels/curves) and imported look (LUT/CDL), on the GPU over the video area
     // only — before template decorations, titles and captions, so text keeps exact colours.
-    const job = clip ? gradeJob(clip) : null;
+    const job = clip ? gradeJob(clip, t) : null;
     if (job) lookRenderer()?.apply(ctx, job, l.dx, l.dy, l.dw, l.dh);
     // Scopes read the graded video here — before decorations, titles and captions.
     tapGradedFrame(ctx, l.dx, l.dy, l.dw, l.dh);
@@ -251,4 +265,4 @@ function drawAnimatedCaptions(
 }
 
 /** What the GPU grading pass should apply for a clip, or null when nothing is active. */
-export const gradeJob = (clip: Clip): GradeJob | null => gradeJobFor(clip);
+export const gradeJob = (clip: Clip, t?: number): GradeJob | null => gradeJobFor(clip, t);

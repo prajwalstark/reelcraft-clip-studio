@@ -315,7 +315,8 @@ export class MediaSession {
         h: ih * (1 - pl.crop.t - pl.crop.b),
       };
       const v = pl.visible;
-      const job = gradeJobFor(c);
+      // Source time of this frame, for an animated grading mask.
+      const job = gradeJobFor(c, c.sourceIn + (frame - c.start) / s.fps);
       const renderer = job ? lookRenderer() : null;
       let picture: CanvasImageSource = image;
       if (job && renderer) {

@@ -1390,6 +1390,19 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                           <ScopesPanel note="Measures the program monitor (all tracks, after the Video Enhancer)." />
                           <GradeControls
                             maskTarget={clip.id}
+                            maskClock={{
+                              t:
+                                frame >= clip.start && frame < end(clip)
+                                  ? clip.sourceIn + (frame - clip.start) / sequence.fps
+                                  : null,
+                              // A key's source time → the timeline frame showing it.
+                              seek: (t) =>
+                                seek(clip.start + Math.round((t - clip.sourceIn) * sequence.fps)),
+                              range: [
+                                clip.sourceIn,
+                                clip.sourceIn + (clip.frames - 1) / sequence.fps,
+                              ],
+                            }}
                             value={clip.colorGrade}
                             onChange={(colorGrade) =>
                               commit(

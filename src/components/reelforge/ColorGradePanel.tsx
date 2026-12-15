@@ -23,8 +23,20 @@ import {
   type Wheel,
   type WheelKind,
 } from "@/lib/reelforge/grading/primaries";
-import { commit, updateClip } from "@/lib/reelforge/store";
-import { DEFAULT_MASK, clampMask, type GradeMask } from "@/lib/reelforge/grading/mask";
+import { commit, seek, updateClip, useStore } from "@/lib/reelforge/store";
+import {
+  DEFAULT_MASK,
+  adjacentMaskKey,
+  clampMask,
+  clearMaskAnimation,
+  editMaskAt,
+  maskAnimated,
+  maskAt,
+  maskKeyAt,
+  withMaskKey,
+  withoutMaskKey,
+  type GradeMask,
+} from "@/lib/reelforge/grading/mask";
 import {
   maskEditTarget,
   setMaskEditTarget,
@@ -320,7 +332,9 @@ function Slider({
   neutral,
   format = (v: number) => v.toFixed(2),
   onChange,
+  disabled,
 }: {
+  disabled?: boolean | undefined;
   label: string;
   value: number;
   min: number;
@@ -343,6 +357,7 @@ function Slider({
         max={max}
         step={step}
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
         onDoubleClick={() => onChange(neutral)}
         className="w-full accent-[var(--color-primary)]"
@@ -353,8 +368,11 @@ function Slider({
 
 /** Resolve-style primaries and curves for the selected Shorts clip. */
 export function ColorGradePanel({ clip }: { clip: Clip }) {
+  const time = useStore((s) => s.rt.time);
+  const inside = time >= clip.start - 1e-3 && time <= clip.end + 1e-3;
   return (
     <GradeControls
+      maskClock={{ t: inside ? time : null, seek, range: [clip.start, clip.end] }}
       value={clip.colorGrade}
       onChange={(colorGrade) => updateClip(clip.id, { colorGrade }, `cgrade-${clip.id}`)}
       maskTarget={clip.id}
@@ -378,12 +396,15 @@ export function GradeControls({
   onChange,
   onApplyAll,
   maskTarget,
+  maskClock,
 }: {
   value: ColorGrade | undefined;
   onChange: (next: ColorGrade | undefined) => void;
   onApplyAll?: (() => void) | undefined;
   /** The clip's id, to edit its mask on the monitor; omitted → sliders only. */
   maskTarget?: string | undefined;
+  /** The playhead in the clip's source time, to animate the mask; omitted → no animation. */
+  maskClock?: MaskClock | undefined;
 }) {
   const g: ColorGrade = value ?? NEUTRAL_GRADE;
   const titleId = useId();
@@ -486,7 +507,12 @@ export function GradeControls({
         />
       </div>
 
-      <MaskControls mask={g.mask} onChange={(mask) => set({ mask })} target={maskTarget} />
+      <MaskControls
+        mask={g.mask}
+        onChange={(mask) => set({ mask })}
+        target={maskTarget}
+        clock={maskClock}
+      />
 
       <div className="space-y-2">
         <div role="tablist" aria-label="Curve type" className="flex flex-wrap gap-1">
@@ -543,15 +569,25 @@ export function GradeControls({
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
+/** The playhead as the mask sees it: source seconds (null when it's outside the clip). */
+export interface MaskClock {
+  t: number | null;
+  seek: (t: number) => void;
+  /** The clip's source range, for key navigation. */
+  range: [number, number];
+}
+
 /** Mask (power window): limit the wheels and curves to an ellipse or rectangle of the picture. */
 function MaskControls({
   mask,
   onChange,
   target,
+  clock,
 }: {
   mask: GradeMask | undefined;
   onChange: (mask: GradeMask | undefined) => void;
   target: string | undefined;
+  clock: MaskClock | undefined;
 }) {
   const editing = useMaskEditTarget();
   const onMonitor = !!target && !!mask && editing === target;
@@ -562,8 +598,23 @@ function MaskControls({
     },
     [target],
   );
+  const t = clock?.t ?? null;
+  const animated = maskAnimated(mask);
+  // What the sliders show and edit: the mask at the playhead.
+  const shown = mask ? maskAt(mask, t) : undefined;
+  const locked = animated && t === null;
   const set = (patch: Partial<GradeMask>) =>
-    onChange(clampMask({ ...(mask ?? DEFAULT_MASK), ...patch }));
+    onChange(
+      mask
+        ? editMaskAt(mask, t, clampMask({ ...shown!, ...patch }))
+        : clampMask({ ...DEFAULT_MASK, ...patch }),
+    );
+  const keyHere = mask && t !== null ? maskKeyAt(mask, t) : undefined;
+  const [lo, hi] = clock?.range ?? [0, 0];
+  const prev = mask && t !== null ? adjacentMaskKey(mask, t, -1, lo, hi) : undefined;
+  const next = mask && t !== null ? adjacentMaskKey(mask, t, 1, lo, hi) : undefined;
+  const keyCount = mask?.keys?.length ?? 0;
+  const navBtn = "h-7 px-2 text-[11px]";
   return (
     <div className="space-y-2" role="group" aria-label="Mask">
       <div className="flex items-center justify-between gap-2">
@@ -588,62 +639,68 @@ function MaskControls({
           <option value="rect">Rectangle</option>
         </select>
       </div>
-      {mask && (
+      {mask && shown && (
         <>
           <div className="grid grid-cols-2 gap-x-3 gap-y-2">
             <Slider
               label="Mask X"
-              value={mask.x}
+              value={shown.x}
               min={-0.5}
               max={1.5}
               neutral={0.5}
               format={pct}
+              disabled={locked}
               onChange={(x) => set({ x })}
             />
             <Slider
               label="Mask Y"
-              value={mask.y}
+              value={shown.y}
               min={-0.5}
               max={1.5}
               neutral={0.5}
               format={pct}
+              disabled={locked}
               onChange={(y) => set({ y })}
             />
             <Slider
               label="Mask width"
-              value={mask.w}
+              value={shown.w}
               min={0.02}
               max={2}
               neutral={DEFAULT_MASK.w}
               format={pct}
+              disabled={locked}
               onChange={(w) => set({ w })}
             />
             <Slider
               label="Mask height"
-              value={mask.h}
+              value={shown.h}
               min={0.02}
               max={2}
               neutral={DEFAULT_MASK.h}
               format={pct}
+              disabled={locked}
               onChange={(h) => set({ h })}
             />
             <Slider
               label="Mask rotation"
-              value={mask.rotation}
+              value={shown.rotation}
               min={-180}
               max={180}
               step={1}
               neutral={0}
               format={(v) => `${Math.round(v)}°`}
+              disabled={locked}
               onChange={(rotation) => set({ rotation })}
             />
             <Slider
               label="Soft edge"
-              value={mask.feather}
+              value={shown.feather}
               min={0}
               max={1}
               neutral={DEFAULT_MASK.feather}
               format={pct}
+              disabled={locked}
               onChange={(feather) => set({ feather })}
             />
           </div>
@@ -668,6 +725,73 @@ function MaskControls({
               </Button>
             )}
           </div>
+          {clock && (
+            <div className="space-y-1.5 rounded border border-dashed p-2">
+              <div
+                className="flex flex-wrap items-center gap-1"
+                role="group"
+                aria-label="Mask animation"
+              >
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className={navBtn}
+                  aria-label="Previous mask key"
+                  disabled={prev === undefined}
+                  onClick={() => prev !== undefined && clock.seek(prev)}
+                >
+                  ◀
+                </Button>
+                <Button
+                  size="sm"
+                  variant={keyHere ? "default" : "outline"}
+                  className={navBtn}
+                  aria-pressed={!!keyHere}
+                  disabled={t === null}
+                  onClick={() => {
+                    if (t === null) return;
+                    try {
+                      onChange(keyHere ? withoutMaskKey(mask, t) : withMaskKey(mask, t));
+                    } catch (e) {
+                      toast.error(e instanceof Error ? e.message : String(e));
+                    }
+                  }}
+                >
+                  {keyHere ? "◆ Remove key" : "◇ Add key"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className={navBtn}
+                  aria-label="Next mask key"
+                  disabled={next === undefined}
+                  onClick={() => next !== undefined && clock.seek(next)}
+                >
+                  ▶
+                </Button>
+                <span className="text-[11px] text-muted-foreground">
+                  {keyCount ? `${keyCount} key${keyCount === 1 ? "" : "s"}` : "Not animated"}
+                </span>
+                {animated && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto h-7 px-2 text-[11px]"
+                    onClick={() => onChange(clearMaskAnimation(mask, t))}
+                  >
+                    Stop animating
+                  </Button>
+                )}
+              </div>
+              <p className="text-[10px] leading-relaxed text-muted-foreground">
+                {locked
+                  ? "Move the playhead over this clip to edit its animated mask."
+                  : animated
+                    ? "Moving or resizing the mask (here or on the monitor) sets a key at the playhead; between keys it glides."
+                    : "To follow a moving subject: Add key, move the playhead, then move the mask — each change adds a key. Keys stay with the footage when you trim or split."}
+              </p>
+            </div>
+          )}
           <p className="text-[10px] leading-relaxed text-muted-foreground">
             The wheels and curves apply inside the shape (outside when inverted); a look still
             applies to the whole picture. The mask follows the clip when it moves or is cropped.

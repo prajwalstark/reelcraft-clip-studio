@@ -19,7 +19,26 @@ export interface GradeMask {
   feather: number;
   /** Grade outside the shape instead of inside. */
   invert: boolean;
+  /**
+   * Animation: the mask's geometry at moments of the source footage (seconds from the start of
+   * the media file), interpolated linearly between them and held before the first and after
+   * the last. Tied to the footage, so trimming, splitting, moving or cutting the clip keeps the
+   * mask on the subject. When present, the static x…feather fields are ignored.
+   */
+  keys?: MaskKey[] | undefined;
 }
+
+/** The animatable part of a mask. */
+export const MASK_GEOMETRY = ["x", "y", "w", "h", "rotation", "feather"] as const;
+export type MaskGeometry = Pick<GradeMask, (typeof MASK_GEOMETRY)[number]>;
+export interface MaskKey extends MaskGeometry {
+  /** Source seconds. */
+  t: number;
+}
+export const MAX_MASK_KEYS = 200;
+/** Keys closer than this (seconds) are the same key: under half a frame at 60 fps. */
+export const KEY_EPS = 1 / 150;
+const MAX_KEY_TIME = 24 * 3600;
 
 export const MASK_LIMITS = {
   x: [-0.5, 1.5],
@@ -51,7 +70,9 @@ export function readMask(x: unknown): GradeMask | null {
   const o = x as Partial<GradeMask>;
   if (o.shape !== "ellipse" && o.shape !== "rect") return null;
   const L = MASK_LIMITS;
+  const keys = readMaskKeys(o.keys);
   return {
+    ...(keys ? { keys } : {}),
     shape: o.shape,
     x: num(o.x, DEFAULT_MASK.x, L.x),
     y: num(o.y, DEFAULT_MASK.y, L.y),
@@ -61,6 +82,41 @@ export function readMask(x: unknown): GradeMask | null {
     feather: num(o.feather, DEFAULT_MASK.feather, L.feather),
     invert: o.invert === true,
   };
+}
+
+function geometryOf(x: Partial<MaskGeometry>, fallback: MaskGeometry = DEFAULT_MASK): MaskGeometry {
+  const L = MASK_LIMITS;
+  return {
+    x: num(x.x, fallback.x, L.x),
+    y: num(x.y, fallback.y, L.y),
+    w: num(x.w, fallback.w, L.w),
+    h: num(x.h, fallback.h, L.h),
+    rotation: num(x.rotation, fallback.rotation, L.rotation),
+    feather: num(x.feather, fallback.feather, L.feather),
+  };
+}
+
+/** Sorted, de-duplicated (last wins), clamped keys; undefined when there are none. */
+function normalizeMaskKeys(keys: readonly Partial<MaskKey>[]): MaskKey[] | undefined {
+  const out: MaskKey[] = [];
+  for (const k of keys) {
+    if (typeof k.t !== "number" || !Number.isFinite(k.t) || Math.abs(k.t) > MAX_KEY_TIME) continue;
+    const t = Math.round(Math.max(0, k.t) * 1e4) / 1e4;
+    const key = { t, ...geometryOf(k) };
+    const i = out.findIndex((o) => Math.abs(o.t - t) < KEY_EPS);
+    if (i >= 0) out[i] = key;
+    else out.push(key);
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out.length ? out.slice(0, MAX_MASK_KEYS) : undefined;
+}
+function readMaskKeys(x: unknown): MaskKey[] | undefined {
+  if (!Array.isArray(x)) return undefined;
+  return normalizeMaskKeys(
+    x
+      .slice(0, MAX_MASK_KEYS * 2)
+      .filter((k): k is Partial<MaskKey> => !!k && typeof k === "object"),
+  );
 }
 
 /** Clamp a mask edit into range (UI and on-monitor drags). */
@@ -175,4 +231,100 @@ export function dragMask(
   return handle === "left" || handle === "right"
     ? clampMask({ ...m, w: (2 * Math.abs(local.x)) / f.w })
     : clampMask({ ...m, h: (2 * Math.abs(local.y)) / f.h });
+}
+
+// ---------- animation ----------
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/**
+ * The mask at source time `t`, as a plain (unkeyed) mask. Without keys it's the mask itself;
+ * with keys and no time (e.g. a still with no clock) it's the first key.
+ */
+export function maskAt(m: GradeMask, t?: number | null): GradeMask {
+  const { keys, ...plain } = m;
+  if (!keys?.length) return plain;
+  const first = keys[0]!;
+  const last = keys[keys.length - 1]!;
+  let g: MaskGeometry;
+  if (t === undefined || t === null || !Number.isFinite(t) || t <= first.t) g = first;
+  else if (t >= last.t) g = last;
+  else {
+    let i = 0;
+    while (keys[i + 1]!.t <= t) i++;
+    const a = keys[i]!;
+    const b = keys[i + 1]!;
+    const f = (t - a.t) / (b.t - a.t);
+    g = {
+      x: lerp(a.x, b.x, f),
+      y: lerp(a.y, b.y, f),
+      w: lerp(a.w, b.w, f),
+      h: lerp(a.h, b.h, f),
+      rotation: lerp(a.rotation, b.rotation, f),
+      feather: lerp(a.feather, b.feather, f),
+    };
+  }
+  return { ...plain, ...geometryOf(g, plain) };
+}
+
+export const maskAnimated = (m: GradeMask | undefined | null) => !!m?.keys?.length;
+export const maskKeyAt = (m: GradeMask, t: number) =>
+  m.keys?.find((k) => Math.abs(k.t - t) < KEY_EPS);
+
+/** Add (or replace) a key at `t` holding the mask's current geometry there, plus `patch`. */
+export function withMaskKey(m: GradeMask, t: number, patch: Partial<MaskGeometry> = {}): GradeMask {
+  const list = m.keys ?? [];
+  if (list.length >= MAX_MASK_KEYS && !maskKeyAt(m, t))
+    throw new Error(`Limit: ${MAX_MASK_KEYS} mask keyframes.`);
+  // Editing on (or within half a frame of) a key updates that key, at its own time.
+  const at = maskKeyAt(m, t)?.t ?? t;
+  const here = geometryOf({ ...maskAt(m, at), ...patch });
+  return {
+    ...m,
+    keys: normalizeMaskKeys([...list.filter((k) => k.t !== at), { t: at, ...here }]),
+  };
+}
+
+/** Remove the key at `t`; removing the last key leaves a still mask where it was. */
+export function withoutMaskKey(m: GradeMask, t: number): GradeMask {
+  const keys = (m.keys ?? []).filter((k) => Math.abs(k.t - t) >= KEY_EPS);
+  if (keys.length) return { ...m, keys };
+  const { keys: _gone, ...still } = maskAt(m, t);
+  return still;
+}
+
+/** Stop animating: drop the keys and keep the mask as it is at `t`. */
+export const clearMaskAnimation = (m: GradeMask, t?: number | null): GradeMask => maskAt(m, t);
+
+/** Nearest key strictly before (-1) or after (1) `t` within [lo, hi], for navigation. */
+export function adjacentMaskKey(
+  m: GradeMask,
+  t: number,
+  dir: -1 | 1,
+  lo = -Infinity,
+  hi = Infinity,
+) {
+  const inside = (m.keys ?? []).filter((k) => k.t >= lo - KEY_EPS && k.t <= hi + KEY_EPS);
+  return dir < 0
+    ? inside.filter((k) => k.t < t - KEY_EPS).at(-1)?.t
+    : inside.find((k) => k.t > t + KEY_EPS)?.t;
+}
+
+/**
+ * Store an edit made to the mask as shown at `t` (sliders, on-monitor drags). An animated mask
+ * gets a key at `t` (auto-key); a still mask just changes. Shape and invert are never animated.
+ * Returns the stored mask unchanged if it's animated and there's no time to key at.
+ */
+export function editMaskAt(
+  stored: GradeMask,
+  t: number | null | undefined,
+  edited: GradeMask,
+): GradeMask {
+  const plain = { shape: edited.shape, invert: edited.invert };
+  if (!maskAnimated(stored)) {
+    const { keys: _k, ...still } = edited;
+    return clampMask(still);
+  }
+  if (t === null || t === undefined) return { ...stored, ...plain };
+  const next = withMaskKey(stored, t, geometryOf(edited));
+  return { ...next, ...plain };
 }

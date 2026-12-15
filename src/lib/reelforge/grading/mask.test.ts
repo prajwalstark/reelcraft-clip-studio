@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  adjacentMaskKey,
   blend,
+  clearMaskAnimation,
   DEFAULT_MASK,
+  editMaskAt,
+  maskAt,
+  withMaskKey,
+  withoutMaskKey,
   dragMask,
   fromPicture,
   maskWeight,
@@ -111,5 +117,92 @@ describe("grading masks", () => {
     // Kept in range.
     expect(dragMask("move", start, f, { x: 99999, y: 0 }).x).toBe(1.5);
     expect(dragMask("right", start, f, { x: 960, y: 540 }).w).toBe(0.02);
+  });
+});
+
+describe("animated masks", () => {
+  const base: GradeMask = { ...DEFAULT_MASK, feather: 0.2 };
+  // Keyed at 10 s and 12 s of the source: the subject moves right and grows.
+  const animated = withMaskKey(withMaskKey(base, 10, { x: 0.3, w: 0.2 }), 12, {
+    x: 0.7,
+    w: 0.4,
+    rotation: 90,
+  });
+
+  it("interpolates between keys and holds outside them", () => {
+    expect(animated.keys).toHaveLength(2);
+    const mid = maskAt(animated, 11);
+    expect(mid.x).toBeCloseTo(0.5, 9);
+    expect(mid.w).toBeCloseTo(0.3, 9);
+    expect(mid.rotation).toBeCloseTo(45, 9);
+    expect(mid.feather).toBeCloseTo(0.2, 9);
+    expect(maskAt(animated, 11).keys).toBeUndefined();
+    expect(maskAt(animated, 5).x).toBe(0.3);
+    expect(maskAt(animated, 99).x).toBe(0.7);
+    expect(maskAt(animated, null).x).toBe(0.3); // no clock: the first key
+    expect(maskAt(base, 11)).toEqual(base); // a still mask ignores time
+    // The second key started from the first key's geometry, plus its own changes.
+    expect(animated.keys![1]).toMatchObject({ t: 12, y: base.y, h: base.h, feather: 0.2 });
+  });
+
+  it("auto-keys edits at the playhead, and leaves a still mask still", () => {
+    const moved = editMaskAt(animated, 11, { ...maskAt(animated, 11), y: 0.8, invert: true });
+    expect(moved.keys!.map((k) => k.t)).toEqual([10, 11, 12]);
+    expect(maskAt(moved, 11)).toMatchObject({ y: 0.8, invert: true });
+    expect(maskAt(moved, 11).x).toBeCloseTo(0.5, 9);
+    expect(maskAt(moved, 10).y).toBe(base.y);
+    // Editing exactly on a key replaces it (within half a frame).
+    const onKey = editMaskAt(animated, 12.001, { ...maskAt(animated, 12), x: 0.9 });
+    expect(onKey.keys!.map((k) => k.t)).toEqual([10, 12]);
+    expect(maskAt(onKey, 12).x).toBe(0.9);
+    // Without a playhead in the clip, geometry can't be keyed; shape/invert still change.
+    const away = editMaskAt(animated, null, { ...maskAt(animated, 11), x: 0.1, shape: "rect" });
+    expect(away.keys).toEqual(animated.keys);
+    expect(away.shape).toBe("rect");
+    const still = editMaskAt(base, 3, { ...base, x: 0.2 });
+    expect(still).toEqual({ ...base, x: 0.2 });
+  });
+
+  it("removes keys, stops animating where the playhead is, and navigates", () => {
+    expect(withoutMaskKey(animated, 10).keys!.map((k) => k.t)).toEqual([12]);
+    const last = withoutMaskKey(withoutMaskKey(animated, 10), 12);
+    expect(last.keys).toBeUndefined();
+    expect(last.x).toBe(0.7); // where the remaining key had it
+    const stopped = clearMaskAnimation(animated, 11);
+    expect(stopped.keys).toBeUndefined();
+    expect(stopped.x).toBeCloseTo(0.5, 9);
+    expect(adjacentMaskKey(animated, 11, -1)).toBe(10);
+    expect(adjacentMaskKey(animated, 11, 1)).toBe(12);
+    expect(adjacentMaskKey(animated, 12, 1)).toBeUndefined();
+    expect(adjacentMaskKey(animated, 11, 1, 0, 11.5)).toBeUndefined(); // outside the clip
+  });
+
+  it("validates stored keys and drives the GPU job by source time", () => {
+    const raw = {
+      ...base,
+      keys: [
+        { t: 4, x: 0.9, y: 0.5, w: 0.3, h: 0.3, rotation: 0, feather: 0 },
+        { t: "x" },
+        { t: 2, x: 99, y: 0.5, w: 0.3, h: 0.3, rotation: 0, feather: 0 },
+        { t: 2.001, x: 0.1, y: 0.5, w: 0.3, h: 0.3, rotation: 0, feather: 0 }, // same key
+      ],
+    };
+    const read = readMask(JSON.parse(JSON.stringify(raw)))!;
+    expect(read.keys!.map((k) => [k.t, k.x])).toEqual([
+      [2.001, 0.1],
+      [4, 0.9],
+    ]);
+    const g = { ...NEUTRAL_GRADE, saturation: 0, mask: read };
+    expect(readColorGrade(JSON.parse(JSON.stringify(g)))?.mask).toEqual(read);
+    expect(gradeJobFor({ colorGrade: g }, 3)?.mask?.x).toBeCloseTo(0.5, 2);
+    expect(gradeJobFor({ colorGrade: g }, 10)?.mask).toMatchObject({ x: 0.9 });
+    expect(gradeJobFor({ colorGrade: g }, 3)?.mask?.keys).toBeUndefined();
+  });
+
+  it("limits the number of keys", () => {
+    let m: GradeMask = base;
+    for (let i = 0; i < 200; i++) m = withMaskKey(m, i);
+    expect(() => withMaskKey(m, 500)).toThrow(/200/);
+    expect(withMaskKey(m, 5, { x: 0.1 }).keys).toHaveLength(200); // replacing is fine
   });
 });

@@ -1,7 +1,14 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { DEFAULT_FRAMING, newProject } from "@/lib/reelforge/core";
-import { activeClip, getState, importProjectJSON, undo, useStore } from "@/lib/reelforge/store";
+import {
+  activeClip,
+  getState,
+  importProjectJSON,
+  seek,
+  undo,
+  useStore,
+} from "@/lib/reelforge/store";
 import { ColorGradePanel } from "./ColorGradePanel";
 import { maskEditTarget, setMaskEditTarget } from "@/lib/reelforge/grading/mask-edit";
 import { DEFAULT_MASK } from "@/lib/reelforge/grading/mask";
@@ -105,4 +112,45 @@ it("adds a mask, edits it, opens it on the monitor, and removes it", () => {
   fireEvent.change(screen.getByLabelText("Mask shape"), { target: { value: "none" } });
   expect(clip()!.colorGrade?.mask).toBeUndefined();
   expect(clip()!.colorGrade?.saturation).toBe(0);
+});
+
+it("animates the mask with keys at the playhead (source time)", () => {
+  render(<Panel />);
+  act(() => seek(1));
+  fireEvent.change(screen.getByLabelText("Mask shape"), { target: { value: "ellipse" } });
+  expect(screen.getByText("Not animated")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "◇ Add key" }));
+  expect(clip()!.colorGrade!.mask!.keys!.map((k) => k.t)).toEqual([1]);
+  // Later in the clip, moving the mask adds a key there.
+  act(() => seek(3));
+  fireEvent.change(screen.getByRole("slider", { name: "Mask X" }), { target: { value: "0.9" } });
+  const mask = () => clip()!.colorGrade!.mask!;
+  expect(mask().keys!.map((k) => [k.t, k.x])).toEqual([
+    [1, DEFAULT_MASK.x],
+    [3, 0.9],
+  ]);
+  expect(screen.getByRole("button", { name: "◆ Remove key" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // Between keys the sliders show the in-between mask.
+  act(() => seek(2));
+  expect(screen.getByRole("slider", { name: "Mask X" })).toHaveValue(
+    String((DEFAULT_MASK.x + 0.9) / 2),
+  );
+  // Navigation jumps the playhead to keys.
+  fireEvent.click(screen.getByRole("button", { name: "Previous mask key" }));
+  expect(getState().rt.time).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "Next mask key" }));
+  expect(getState().rt.time).toBe(3);
+  fireEvent.click(screen.getByRole("button", { name: "◆ Remove key" }));
+  expect(mask().keys!.map((k) => k.t)).toEqual([1]);
+  // Outside the clip (0–5 s) the animated mask can't be edited.
+  act(() => seek(7));
+  expect(screen.getByRole("slider", { name: "Mask X" })).toBeDisabled();
+  expect(screen.getByText(/Move the playhead over this clip/)).toBeInTheDocument();
+  act(() => seek(2));
+  fireEvent.click(screen.getByRole("button", { name: "Stop animating" }));
+  expect(mask().keys).toBeUndefined();
+  expect(screen.getByText("Not animated")).toBeInTheDocument();
 });
