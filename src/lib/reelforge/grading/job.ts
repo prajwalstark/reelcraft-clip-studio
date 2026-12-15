@@ -4,6 +4,7 @@
 import type { GradeSettings } from "../core";
 import { lookGpuError, lookRenderer, type GradeJob } from "./gpu";
 import { getLook } from "./library";
+import { maskAt } from "./mask";
 import {
   bakeCurves,
   curvesActive,
@@ -50,8 +51,11 @@ function curveTable(curves: ColorGrade["curves"]) {
   return hit;
 }
 
-/** What the GPU grading pass should apply, or null when nothing is active. */
-export function gradeJobFor(x: Gradable): GradeJob | null {
+/**
+ * What the GPU grading pass should apply, or null when nothing is active. `time` is the source
+ * time being drawn (seconds into the media file), for an animated mask.
+ */
+export function gradeJobFor(x: Gradable, time?: number | null): GradeJob | null {
   const cg = x.colorGrade && gradeActive(x.colorGrade) ? x.colorGrade : null;
   const g = lookRefOf(x.grade);
   const look = g && g.intensity > 0 ? getLook(g.lookId) : null;
@@ -61,7 +65,7 @@ export function gradeJobFor(x: Gradable): GradeJob | null {
     curves: cg && curvesActive(cg.curves) ? curveTable(cg.curves) : null,
     look,
     intensity: g?.intensity ?? 1,
-    mask: cg?.mask ?? null,
+    mask: cg?.mask ? maskAt(cg.mask, time) : null,
   };
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { addScopeSource, tapGradedFrame } from "@/lib/reelforge/grading/scopes";
 import { type Sequence, totalFrames, dimensions, placement, end } from "@/lib/sequence/model";
-import type { GradeMask } from "@/lib/reelforge/grading/mask";
+import { editMaskAt, maskAt, type GradeMask } from "@/lib/reelforge/grading/mask";
 import { MaskOverlay } from "@/components/reelforge/MaskOverlay";
 import { MediaSession, bounded, type Files } from "@/lib/sequence/media";
 import { TransformOverlay, type TransformProps } from "./TransformOverlay";
@@ -250,6 +250,8 @@ export function SequencePreview({
       )
     : undefined;
   const maskPl = maskClip ? placement(sequence, maskClip, frame, view.width, view.height) : null;
+  // The source time on screen, for an animated mask (edits key it here).
+  const maskTime = maskClip ? maskClip.sourceIn + (frame - maskClip.start) / sequence.fps : null;
   return (
     <section className="seq-monitor">
       <div className="seq-panel-heading">
@@ -292,8 +294,13 @@ export function SequencePreview({
                 h: maskPl!.h,
                 rad: maskPl!.rad,
               }}
-              mask={maskClip.colorGrade!.mask!}
-              onChange={maskEdit!.onChange}
+              mask={maskAt(maskClip.colorGrade!.mask!, maskTime)}
+              onChange={(edited, gesture) =>
+                maskEdit!.onChange(
+                  editMaskAt(maskClip.colorGrade!.mask!, maskTime, edited),
+                  gesture,
+                )
+              }
               onDone={maskEdit!.onDone}
             />
           </div>

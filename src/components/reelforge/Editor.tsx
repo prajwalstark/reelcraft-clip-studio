@@ -16,7 +16,7 @@ import {
   setMaskEditTarget,
   useMaskEditTarget,
 } from "@/lib/reelforge/grading/mask-edit";
-import type { PictureFrame } from "@/lib/reelforge/grading/mask";
+import { editMaskAt, maskAt, type PictureFrame } from "@/lib/reelforge/grading/mask";
 import { downloadBlob, pickFormat } from "@/lib/reelforge/exporter";
 import { fastExportSupported } from "@/lib/reelforge/fast-export";
 import {
@@ -264,11 +264,14 @@ function Preview() {
             <MaskOverlay
               view={{ width: pw, height: ph }}
               frame={picture}
-              mask={clip.colorGrade.mask}
-              onChange={(mask, gesture) => {
-                const cur = activeClip(getState());
-                if (cur?.colorGrade)
-                  updateClip(cur.id, { colorGrade: { ...cur.colorGrade, mask } }, gesture);
+              mask={maskAt(clip.colorGrade.mask, time)}
+              onChange={(edited, gesture) => {
+                const s = getState();
+                const cur = activeClip(s);
+                if (!cur?.colorGrade?.mask) return;
+                // An animated mask is keyed at the playhead (source seconds).
+                const mask = editMaskAt(cur.colorGrade.mask, s.rt.time, edited);
+                updateClip(cur.id, { colorGrade: { ...cur.colorGrade, mask } }, gesture);
               }}
               onDone={() => setMaskEditTarget(null)}
             />
