@@ -76,7 +76,8 @@ interface Animated {
 const baseOf = (c: Animated, p: Prop) => c[p] ?? 0;
 
 const clampTo = (p: Prop, v: number) => Math.min(RANGE[p][1], Math.max(RANGE[p][0], v));
-const shape = (ease: Ease | undefined, t: number) =>
+/** How far along a segment (0..1) the value is at fraction `t` of its time, for `ease`. */
+export const easeShape = (ease: Ease | undefined, t: number) =>
   ease === "hold" ? 0 : ease === "smooth" ? t * t * (3 - 2 * t) : t;
 
 /** Value of a keyframed property at a (possibly fractional) offset; `base` when unkeyed. */
@@ -96,7 +97,7 @@ export function valueAt(keys: readonly Keyframe[] | undefined, base: number, off
   }
   const a = keys[lo]!,
     b = keys[hi]!;
-  return a.v + (b.v - a.v) * shape(a.ease, (offset - a.f) / (b.f - a.f));
+  return a.v + (b.v - a.v) * easeShape(a.ease, (offset - a.f) / (b.f - a.f));
 }
 
 export const isAnimated = (c: Animated, p: Prop) => (c.keys?.[p]?.length ?? 0) > 0;

@@ -6,6 +6,7 @@ import {
   DEFAULT_MASK,
   editMaskAt,
   maskAt,
+  withMaskEase,
   withMaskKey,
   withoutMaskKey,
   dragMask,
@@ -197,6 +198,39 @@ describe("animated masks", () => {
     expect(gradeJobFor({ colorGrade: g }, 3)?.mask?.x).toBeCloseTo(0.5, 2);
     expect(gradeJobFor({ colorGrade: g }, 10)?.mask).toMatchObject({ x: 0.9 });
     expect(gradeJobFor({ colorGrade: g }, 3)?.mask?.keys).toBeUndefined();
+  });
+
+  it("eases or holds between keys, as chosen on the key the segment leaves", () => {
+    const smooth = withMaskEase(animated, 10, "smooth");
+    expect(smooth.keys![0]!.ease).toBe("smooth");
+    // Slow out of the first key, through the middle at full speed, slow into the second.
+    expect(maskAt(smooth, 10.5).x).toBeCloseTo(0.3 + 0.4 * 0.15625, 9);
+    expect(maskAt(smooth, 11).x).toBeCloseTo(0.5, 9);
+    expect(maskAt(smooth, 11.5).x).toBeCloseTo(0.3 + 0.4 * 0.84375, 9);
+    expect(maskAt(smooth, 11.5).rotation).toBeCloseTo(90 * 0.84375, 9); // every value eases
+    // Preview and export draw from the same GPU job.
+    const g = { ...NEUTRAL_GRADE, saturation: 0, mask: smooth };
+    expect(gradeJobFor({ colorGrade: g }, 10.5)?.mask?.x).toBeCloseTo(0.3 + 0.4 * 0.15625, 9);
+    // Hold: stays put until the next key, then jumps.
+    const held = withMaskEase(animated, 10, "hold");
+    expect(maskAt(held, 11.99).x).toBe(0.3);
+    expect(maskAt(held, 12).x).toBe(0.7);
+    // Back to linear stores nothing; a time without a key changes nothing.
+    expect(withMaskEase(smooth, 10, "linear").keys![0]).not.toHaveProperty("ease");
+    expect(withMaskEase(animated, 11, "smooth")).toBe(animated);
+    // Within half a frame of a key counts as that key.
+    expect(withMaskEase(animated, 10.004, "hold").keys![0]!.ease).toBe("hold");
+  });
+
+  it("keeps a key's easing through edits and project round-trips, and drops bad values", () => {
+    const smooth = withMaskEase(animated, 10, "smooth");
+    const edited = editMaskAt(smooth, 10, { ...maskAt(smooth, 10), y: 0.2 });
+    expect(edited.keys![0]).toMatchObject({ t: 10, y: 0.2, ease: "smooth" });
+    expect(readMask(JSON.parse(JSON.stringify(smooth)))).toEqual(smooth);
+    const bad = { ...animated, keys: animated.keys!.map((k) => ({ ...k, ease: "bounce" })) };
+    expect(readMask(bad)!.keys![0]).not.toHaveProperty("ease");
+    // A key added next to an eased one starts linear.
+    expect(withMaskKey(smooth, 11).keys![1]).not.toHaveProperty("ease");
   });
 
   it("limits the number of keys", () => {

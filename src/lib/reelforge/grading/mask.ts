@@ -4,6 +4,8 @@
 // it follows the picture when the clip is moved, scaled, rotated, cropped or reframed. The GPU
 // shader in gpu.ts implements `maskWeight` exactly.
 
+import { EASES, easeShape, type Ease } from "@/lib/sequence/keyframes";
+
 export type MaskShape = "ellipse" | "rect";
 export interface GradeMask {
   shape: MaskShape;
@@ -34,6 +36,12 @@ export type MaskGeometry = Pick<GradeMask, (typeof MASK_GEOMETRY)[number]>;
 export interface MaskKey extends MaskGeometry {
   /** Source seconds. */
   t: number;
+  /**
+   * How the mask moves from this key to the next: steadily (linear, when omitted), easing out
+   * of this key and into the next ("smooth"), or holding still until the next key ("hold") —
+   * the same choices as Sequence Studio's keyframes.
+   */
+  ease?: Ease | undefined;
 }
 export const MAX_MASK_KEYS = 200;
 /** Keys closer than this (seconds) are the same key: under half a frame at 60 fps. */
@@ -102,7 +110,8 @@ function normalizeMaskKeys(keys: readonly Partial<MaskKey>[]): MaskKey[] | undef
   for (const k of keys) {
     if (typeof k.t !== "number" || !Number.isFinite(k.t) || Math.abs(k.t) > MAX_KEY_TIME) continue;
     const t = Math.round(Math.max(0, k.t) * 1e4) / 1e4;
-    const key = { t, ...geometryOf(k) };
+    const key: MaskKey = { t, ...geometryOf(k) };
+    if (k.ease && k.ease !== "linear" && EASES.some((e) => e.id === k.ease)) key.ease = k.ease;
     const i = out.findIndex((o) => Math.abs(o.t - t) < KEY_EPS);
     if (i >= 0) out[i] = key;
     else out.push(key);
@@ -253,7 +262,7 @@ export function maskAt(m: GradeMask, t?: number | null): GradeMask {
     while (keys[i + 1]!.t <= t) i++;
     const a = keys[i]!;
     const b = keys[i + 1]!;
-    const f = (t - a.t) / (b.t - a.t);
+    const f = easeShape(a.ease, (t - a.t) / (b.t - a.t));
     g = {
       x: lerp(a.x, b.x, f),
       y: lerp(a.y, b.y, f),
@@ -276,11 +285,25 @@ export function withMaskKey(m: GradeMask, t: number, patch: Partial<MaskGeometry
   if (list.length >= MAX_MASK_KEYS && !maskKeyAt(m, t))
     throw new Error(`Limit: ${MAX_MASK_KEYS} mask keyframes.`);
   // Editing on (or within half a frame of) a key updates that key, at its own time.
-  const at = maskKeyAt(m, t)?.t ?? t;
+  const old = maskKeyAt(m, t);
+  const at = old?.t ?? t;
   const here = geometryOf({ ...maskAt(m, at), ...patch });
   return {
     ...m,
-    keys: normalizeMaskKeys([...list.filter((k) => k.t !== at), { t: at, ...here }]),
+    keys: normalizeMaskKeys([
+      ...list.filter((k) => k.t !== at),
+      { t: at, ...here, ...(old?.ease ? { ease: old.ease } : {}) },
+    ]),
+  };
+}
+
+/** Set how the mask moves from the key at `t` to the next one; no change without a key there. */
+export function withMaskEase(m: GradeMask, t: number, ease: Ease): GradeMask {
+  const at = maskKeyAt(m, t)?.t;
+  if (at === undefined) return m;
+  return {
+    ...m,
+    keys: normalizeMaskKeys(m.keys!.map((k) => (k.t === at ? { ...k, ease } : k))),
   };
 }
 
