@@ -37,6 +37,11 @@ export const ANIM_SECONDS = [0.1, 5] as const;
 export interface Title {
   text: string;
   font: FontId;
+  /**
+   * A brand kit's own font (registered under this family name), used instead of `font` when
+   * present. If the kit isn't in this browser, `font` is used as the fallback.
+   */
+  brandFont?: string | undefined;
   weight: 400 | 700 | 800;
   italic: boolean;
   /** Font size as a share of the frame height. */
@@ -154,8 +159,12 @@ export const PRESETS: {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const clamp = (v: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, v));
-export const familyOf = (t: Title) =>
-  FONTS.find((f) => f.id === t.font)?.family ?? FONTS[0]!.family;
+/** Family names brand fonts are registered under: "ReelBrand <kit id>". */
+export const BRAND_FONT = /^ReelBrand [A-Za-z0-9-]{1,40}$/;
+export const familyOf = (t: Title) => {
+  const base = FONTS.find((f) => f.id === t.font)?.family ?? FONTS[0]!.family;
+  return t.brandFont ? `"${t.brandFont}", ${base}` : base;
+};
 export const fontCss = (t: Title, px: number) =>
   `${t.italic ? "italic " : ""}${t.weight} ${px}px ${familyOf(t)}`;
 /** Short name for timeline blocks and labels. */
@@ -176,6 +185,9 @@ export function readTitle(value: unknown): Title | null {
   return {
     text: v["text"].slice(0, MAX_TEXT),
     font: FONTS.some((f) => f.id === v["font"]) ? (v["font"] as FontId) : DEFAULT_TITLE.font,
+    ...(typeof v["brandFont"] === "string" && BRAND_FONT.test(v["brandFont"])
+      ? { brandFont: v["brandFont"] }
+      : {}),
     weight: [400, 700, 800].includes(v["weight"] as number)
       ? (v["weight"] as Title["weight"])
       : DEFAULT_TITLE.weight,

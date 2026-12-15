@@ -32,6 +32,7 @@ import {
   videoTrack,
 } from "./model";
 import { DEFAULT_TITLE, type Title, readTitle, titleLayout } from "./titles";
+import { brandTitle, getKit } from "./brand";
 
 export type CaptionLook = "subtitle" | "boxed" | "bold";
 export const CAPTION_LOOKS: {
@@ -121,6 +122,8 @@ export function captionsToTitles(
   s: Sequence,
   cues: Caption[],
   opts: Pick<SequenceCaptionOptions, "look" | "reveal" | "track" | "start" | "end" | "replace">,
+  /** Restyle the captions (e.g. with the project's brand kit) before wrapping. */
+  style: (t: Title) => Title = (t) => t,
 ): { sequence: Sequence; added: number } {
   if (!videoTrack(opts.track)) throw new Error("Captions go on a video track.");
   assertEditable(s, opts.track);
@@ -139,7 +142,7 @@ export function captionsToTitles(
     const { a } = frames[i]!;
     const b = Math.min(frames[i]!.b, frames[i + 1]?.a ?? Infinity);
     if (b - a < 1) return;
-    const base: Title = {
+    const base: Title = style({
       ...DEFAULT_TITLE,
       ...look.title,
       text: cue.text,
@@ -149,7 +152,7 @@ export function captionsToTitles(
           ? { type: "words", duration: 0.3 }
           : { type: "fade", duration: 0.12 },
       animOut: { type: "fade", duration: 0.1 },
-    };
+    });
     const title = readTitle({
       ...base,
       text: wrapCaption(base, width, height),
@@ -252,8 +255,11 @@ export async function runSequenceCaptions(
     if (!cues.length) return { added: 0, detail: "No speech was detected in this range." };
     const place = { ...opts, start: startF, end: stopF };
     // Check against the latest edit first so a problem (locked track, clip limit) is reported.
-    const { added } = captionsToTitles(get(), cues, place);
-    apply((s) => captionsToTitles(s, cues, place).sequence);
+    // Captions take the project's brand kit, if it has one.
+    const kit = getKit(get().brandKitId);
+    const style = kit ? (t: Title) => brandTitle(t, kit) : undefined;
+    const { added } = captionsToTitles(get(), cues, place, style);
+    apply((s) => captionsToTitles(s, cues, place, style).sequence);
     return { added, detail: `Added ${added} captions on ${opts.track}.` };
   });
 }

@@ -62,6 +62,17 @@ import { AutoCaptionPanel } from "./AutoCaptionPanel";
 import { SmartCutPanel } from "./SmartCutPanel";
 import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
 import { NotesPanel } from "./NotesPanel";
+import { BrandKitPanel } from "./BrandKitPanel";
+import {
+  type BrandKit,
+  brandPreset,
+  brandTitle,
+  kitFamily,
+  loadKits,
+  logoPlacement,
+  useBrandKits,
+} from "@/lib/sequence/brand";
+import { DEFAULT_TITLE } from "@/lib/sequence/titles";
 import { addNote, notesAt, sortNotes, timecode } from "@/lib/sequence/notes";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
@@ -452,6 +463,58 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   const [autocap, setAutocap] = useState(false);
   const [smartcut, setSmartcut] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [brandOpen, setBrandOpen] = useState(false);
+  // Brand kits live in this browser; load them (and register their fonts) once.
+  useEffect(() => void loadKits(), []);
+  const kits = useBrandKits();
+  const projectKit = kits.find((k) => k.id === sequence.brandKitId);
+  /** Restyle every title and caption (on unlocked tracks) with `kit`. */
+  const applyKit = (kit: BrandKit) => {
+    let n = 0;
+    commit((s) => ({
+      ...s,
+      items: s.items.map((c) => {
+        if (!c.title || trackOf(s, c.track).locked) return c;
+        n++;
+        return { ...c, title: brandTitle(c.title, kit) };
+      }),
+    }));
+    toast.success(`Restyled ${n} title${n === 1 ? "" : "s"} with “${kit.name}”.`);
+  };
+  /** Put the kit's logo on the video: on the highest free video track, for the whole sequence. */
+  const addLogo = (kit: BrandKit) =>
+    void run("Adding logo…", async (signal) => {
+      if (!kit.logo) return;
+      const file = new File([kit.logo.blob], kit.logo.name, {
+        type: kit.logo.blob.type,
+        lastModified: 0,
+      });
+      const a = await probe(file, signal);
+      setFiles((old) => new Map(old).set(a.id, file));
+      void keepFile(a.id, file);
+      commit((s) => {
+        const total = Math.max(1, totalFrames(s));
+        const free = (["V3", "V2", "V1"] as const).find(
+          (t) => !trackOf(s, t).locked && !s.items.some((c) => c.track === t),
+        );
+        const track = free ?? (["V3", "V2", "V1"] as const).find((t) => !trackOf(s, t).locked);
+        if (!track) throw new Error("Unlock a video track to add the logo.");
+        const withAsset = { ...s, assets: [...s.assets, a] };
+        const placed = addItem(withAsset, a.id, track, 0);
+        const item = placed.items.at(-1)!;
+        const at = logoPlacement(kit, dimensions(s, 1080), a);
+        return patchItem(placed, item.id, {
+          frames: total,
+          x: at.x,
+          y: at.y,
+          scale: at.scale,
+          opacity: kit.logoOpacity,
+        });
+      });
+      toast.success(`Added the ${kit.name} logo for the whole sequence.`, {
+        description: "It's an ordinary clip: move, resize or trim it like any other.",
+      });
+    });
   const [focusNote, setFocusNote] = useState<string | null>(null);
   /** Pin a note at the playhead, open the notes panel and put the cursor in it. */
   const newNote = () => {
@@ -465,12 +528,14 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     setNotesOpen(true);
     setSmartcut(false);
     setAutocap(false);
+    setBrandOpen(false);
     setFocusNote(added);
   };
   const openNote = (noteId: string) => {
     setNotesOpen(true);
     setSmartcut(false);
     setAutocap(false);
+    setBrandOpen(false);
     setFocusNote(noteId);
   };
   /** Smart cut's proposed cuts, drawn over the clip on the timeline while reviewing. */
@@ -561,7 +626,12 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   const newTitle = () => {
     let added = "";
     commit((s) => {
-      const next = addTitle(s, frame);
+      // New titles take the project's brand kit, if it has one.
+      const next = addTitle(
+        s,
+        frame,
+        projectKit ? { title: brandTitle({ ...DEFAULT_TITLE }, projectKit) } : {},
+      );
       added = next.items.at(-1)!.id;
       return next;
     });
@@ -1123,6 +1193,11 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                   title={clip.title}
                   textRef={titleText}
                   onApplyToCaptions={() => restyleCaptions(clip)}
+                  brandFont={
+                    projectKit?.fontFile
+                      ? { family: kitFamily(projectKit), label: projectKit.name }
+                      : undefined
+                  }
                   onChange={(t, key) =>
                     commit((s) => {
                       const c = s.items.find((x) => x.id === clip.id);
@@ -1134,7 +1209,11 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                       const c = s.items.find((x) => x.id === clip.id);
                       return c?.title
                         ? patchItem(s, c.id, {
-                            title: { ...c.title, ...p.title, text: c.title.text },
+                            title: {
+                              ...c.title,
+                              ...(projectKit ? brandPreset(p.title, projectKit) : p.title),
+                              text: c.title.text,
+                            },
                             x: p.place.x,
                             y: p.place.y,
                           })
@@ -1387,6 +1466,15 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         />
       )}
       <section className="seq-timeline">
+        {brandOpen && (
+          <BrandKitPanel
+            sequence={sequence}
+            setProjectKit={(brandKitId) => commit((s) => ({ ...s, brandKitId }))}
+            onApplyAll={applyKit}
+            onAddLogo={addLogo}
+            onClose={() => setBrandOpen(false)}
+          />
+        )}
         {notesOpen && (
           <NotesPanel
             sequence={sequence}
@@ -1455,6 +1543,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setAutocap((v) => !v);
                 setSmartcut(false);
                 setNotesOpen(false);
+                setBrandOpen(false);
               }}
             >
               Auto-captions
@@ -1467,9 +1556,23 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setSmartcut((v) => !v);
                 setAutocap(false);
                 setNotesOpen(false);
+                setBrandOpen(false);
               }}
             >
               Smart cut
+            </button>
+            <button
+              disabled={!!busy}
+              aria-pressed={brandOpen}
+              aria-expanded={brandOpen}
+              onClick={() => {
+                setBrandOpen((v) => !v);
+                setSmartcut(false);
+                setAutocap(false);
+                setNotesOpen(false);
+              }}
+            >
+              Brand kit{projectKit ? ` · ${projectKit.name}` : ""}
             </button>
             <button disabled={!!busy} title="Pin a note at the playhead (N)" onClick={newNote}>
               ＋ Note
@@ -1482,6 +1585,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setNotesOpen((v) => !v);
                 setSmartcut(false);
                 setAutocap(false);
+                setBrandOpen(false);
               }}
             >
               Notes
