@@ -1,4 +1,12 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, useId } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  useId,
+} from "react";
 import { RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -6,7 +14,7 @@ import type { Clip } from "@/lib/reelforge/core";
 import {
   NEUTRAL_GRADE,
   evalCurve,
-  gradeActive,
+  gradeKept,
   neutralCurve,
   periodic,
   type ColorGrade,
@@ -16,6 +24,12 @@ import {
   type WheelKind,
 } from "@/lib/reelforge/grading/primaries";
 import { commit, updateClip } from "@/lib/reelforge/store";
+import { DEFAULT_MASK, clampMask, type GradeMask } from "@/lib/reelforge/grading/mask";
+import {
+  maskEditTarget,
+  setMaskEditTarget,
+  useMaskEditTarget,
+} from "@/lib/reelforge/grading/mask-edit";
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -343,6 +357,7 @@ export function ColorGradePanel({ clip }: { clip: Clip }) {
     <GradeControls
       value={clip.colorGrade}
       onChange={(colorGrade) => updateClip(clip.id, { colorGrade }, `cgrade-${clip.id}`)}
+      maskTarget={clip.id}
       onApplyAll={() => {
         commit((p) => ({
           ...p,
@@ -362,10 +377,13 @@ export function GradeControls({
   value,
   onChange,
   onApplyAll,
+  maskTarget,
 }: {
   value: ColorGrade | undefined;
   onChange: (next: ColorGrade | undefined) => void;
   onApplyAll?: (() => void) | undefined;
+  /** The clip's id, to edit its mask on the monitor; omitted → sliders only. */
+  maskTarget?: string | undefined;
 }) {
   const g: ColorGrade = value ?? NEUTRAL_GRADE;
   const titleId = useId();
@@ -373,7 +391,7 @@ export function GradeControls({
   const [channel, setChannel] = useState<CurveKind>("y");
   const set = (patch: Partial<ColorGrade>) => {
     const next: ColorGrade = { ...g, ...patch };
-    onChange(gradeActive(next) ? next : undefined);
+    onChange(gradeKept(next) ? next : undefined);
   };
   const setWheel = (k: WheelKind) => (w: Wheel) => set({ [k]: w } as Partial<ColorGrade>);
   const activeTab = CURVE_TABS.find((t) => t.id === tab)!;
@@ -468,6 +486,8 @@ export function GradeControls({
         />
       </div>
 
+      <MaskControls mask={g.mask} onChange={(mask) => set({ mask })} target={maskTarget} />
+
       <div className="space-y-2">
         <div role="tablist" aria-label="Curve type" className="flex flex-wrap gap-1">
           {CURVE_TABS.map((t) => (
@@ -514,8 +534,146 @@ export function GradeControls({
         </Button>
       </div>
       <p className="text-[10px] leading-relaxed text-muted-foreground">
-        Order: basic adjustments → wheels → curves → look. Preview and export use the same GPU pass.
+        Order: basic adjustments → wheels → curves (inside the mask, if any) → look. Preview and
+        export use the same GPU pass.
       </p>
     </section>
+  );
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/** Mask (power window): limit the wheels and curves to an ellipse or rectangle of the picture. */
+function MaskControls({
+  mask,
+  onChange,
+  target,
+}: {
+  mask: GradeMask | undefined;
+  onChange: (mask: GradeMask | undefined) => void;
+  target: string | undefined;
+}) {
+  const editing = useMaskEditTarget();
+  const onMonitor = !!target && !!mask && editing === target;
+  // Leaving the panel (another clip, another tab) ends on-monitor editing.
+  useEffect(
+    () => () => {
+      if (target && maskEditTarget() === target) setMaskEditTarget(null);
+    },
+    [target],
+  );
+  const set = (patch: Partial<GradeMask>) =>
+    onChange(clampMask({ ...(mask ?? DEFAULT_MASK), ...patch }));
+  return (
+    <div className="space-y-2" role="group" aria-label="Mask">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold">Mask</span>
+        <select
+          aria-label="Mask shape"
+          className="rounded border bg-background px-1.5 py-1 text-[11px]"
+          value={mask?.shape ?? "none"}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === "none") {
+              if (target && editing === target) setMaskEditTarget(null);
+              onChange(undefined);
+            } else {
+              set({ shape: v as GradeMask["shape"] });
+              if (target && !mask) setMaskEditTarget(target);
+            }
+          }}
+        >
+          <option value="none">Whole picture</option>
+          <option value="ellipse">Ellipse</option>
+          <option value="rect">Rectangle</option>
+        </select>
+      </div>
+      {mask && (
+        <>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+            <Slider
+              label="Mask X"
+              value={mask.x}
+              min={-0.5}
+              max={1.5}
+              neutral={0.5}
+              format={pct}
+              onChange={(x) => set({ x })}
+            />
+            <Slider
+              label="Mask Y"
+              value={mask.y}
+              min={-0.5}
+              max={1.5}
+              neutral={0.5}
+              format={pct}
+              onChange={(y) => set({ y })}
+            />
+            <Slider
+              label="Mask width"
+              value={mask.w}
+              min={0.02}
+              max={2}
+              neutral={DEFAULT_MASK.w}
+              format={pct}
+              onChange={(w) => set({ w })}
+            />
+            <Slider
+              label="Mask height"
+              value={mask.h}
+              min={0.02}
+              max={2}
+              neutral={DEFAULT_MASK.h}
+              format={pct}
+              onChange={(h) => set({ h })}
+            />
+            <Slider
+              label="Mask rotation"
+              value={mask.rotation}
+              min={-180}
+              max={180}
+              step={1}
+              neutral={0}
+              format={(v) => `${Math.round(v)}°`}
+              onChange={(rotation) => set({ rotation })}
+            />
+            <Slider
+              label="Soft edge"
+              value={mask.feather}
+              min={0}
+              max={1}
+              neutral={DEFAULT_MASK.feather}
+              format={pct}
+              onChange={(feather) => set({ feather })}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[11px]">
+              <input
+                type="checkbox"
+                checked={mask.invert}
+                onChange={(e) => set({ invert: e.target.checked })}
+              />
+              Invert (grade outside)
+            </label>
+            {target && (
+              <Button
+                size="sm"
+                variant={onMonitor ? "default" : "outline"}
+                className="ml-auto h-7 px-2 text-[11px]"
+                aria-pressed={onMonitor}
+                onClick={() => setMaskEditTarget(onMonitor ? null : target)}
+              >
+                {onMonitor ? "Done editing" : "Edit on monitor"}
+              </Button>
+            )}
+          </div>
+          <p className="text-[10px] leading-relaxed text-muted-foreground">
+            The wheels and curves apply inside the shape (outside when inverted); a look still
+            applies to the whole picture. The mask follows the clip when it moves or is cropped.
+          </p>
+        </>
+      )}
+    </div>
   );
 }

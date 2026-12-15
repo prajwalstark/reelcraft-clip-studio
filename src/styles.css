@@ -201,3 +201,54 @@ html.lenis, html.lenis body { height: auto; }
 @media (prefers-reduced-motion: reduce) {
   .anim-rec, .anim-scroll-cue, .anim-caret, [data-loop] { animation: none !important; }
 }
+
+/* Grading mask editor on the monitor (Shorts preview and Sequence Studio). */
+.mask-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.mask-overlay:focus-visible {
+  box-shadow: inset 0 0 0 2px oklch(0.82 0.12 212 / 0.8);
+}
+.mask-overlay svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: move;
+}
+.mask-overlay .mask-edge {
+  stroke: #fff;
+  stroke-width: 1.5px;
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.9));
+}
+.mask-overlay .mask-soft {
+  stroke: #fff;
+  stroke-width: 1px;
+  stroke-dasharray: 4 4;
+  opacity: 0.75;
+}
+.mask-overlay .mask-centre {
+  fill: #fff;
+}
+.mask-overlay .mask-handle {
+  fill: oklch(0.82 0.12 212);
+  stroke: #0b0b0d;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.mask-overlay .mask-done {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0b0b0d;
+  background: oklch(0.82 0.12 212);
+}

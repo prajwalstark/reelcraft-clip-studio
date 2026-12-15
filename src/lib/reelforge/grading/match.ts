@@ -8,6 +8,7 @@ import {
   bakeCurves,
   curvesActive,
   gradeActive,
+  gradeKept,
   NEUTRAL_GRADE,
   primaryParams,
   type ColorGrade,
@@ -183,7 +184,7 @@ export function matchGrade(
     else delete curves[k];
   });
   const out: ColorGrade = { ...base, curves };
-  return gradeActive(out) ? out : null;
+  return gradeKept(out) ? out : null;
 }
 
 /** Mean of each channel, for summaries and tests. */

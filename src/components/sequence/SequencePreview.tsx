@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { addScopeSource, tapGradedFrame } from "@/lib/reelforge/grading/scopes";
-import { type Sequence, totalFrames, dimensions } from "@/lib/sequence/model";
+import { type Sequence, totalFrames, dimensions, placement, end } from "@/lib/sequence/model";
+import type { GradeMask } from "@/lib/reelforge/grading/mask";
+import { MaskOverlay } from "@/components/reelforge/MaskOverlay";
 import { MediaSession, bounded, type Files } from "@/lib/sequence/media";
 import { TransformOverlay, type TransformProps } from "./TransformOverlay";
 
@@ -17,6 +19,7 @@ export function SequencePreview({
   onActivate,
   banner,
   onBanner,
+  maskEdit,
 }: {
   sequence: Sequence;
   files: Files;
@@ -32,6 +35,14 @@ export function SequencePreview({
   /** Notes to show over the picture at this moment; clicking one opens it. */
   banner?: { id: string; text: string }[] | undefined;
   onBanner?: ((id: string) => void) | undefined;
+  /** Edit this clip's grading mask on the monitor (replaces the transform handles). */
+  maskEdit?:
+    | {
+        id: string;
+        onChange: (mask: GradeMask, gesture: string) => void;
+        onDone: () => void;
+      }
+    | undefined;
 }) {
   const [quality, setQuality] = useState<360 | 720>(360);
   const latest = useRef(sequence);
@@ -231,6 +242,14 @@ export function SequencePreview({
     if (c.parentElement) observer.observe(c.parentElement);
     return () => observer.disconnect();
   }, []);
+  // The clip whose mask is being edited, when it's on screen at this frame.
+  const view = dimensions(sequence, 1080);
+  const maskClip = maskEdit
+    ? sequence.items.find(
+        (c) => c.id === maskEdit.id && !!c.colorGrade?.mask && frame >= c.start && frame < end(c),
+      )
+    : undefined;
+  const maskPl = maskClip ? placement(sequence, maskClip, frame, view.width, view.height) : null;
   return (
     <section className="seq-monitor">
       <div className="seq-panel-heading">
@@ -259,24 +278,49 @@ export function SequencePreview({
             ))}
           </div>
         )}
-        {onSelect && onTransform && box && box.width > 0 && sequence.items.length > 0 && (
+        {maskClip && box && box.width > 0 && !playing && !preparing && !disabled ? (
           <div
             className="seq-xform-frame"
             style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
           >
-            <TransformOverlay
-              sequence={sequence}
-              frame={frame}
-              selected={selected}
-              active={!disabled && !playing && !preparing}
-              onSelect={onSelect}
-              onTransform={onTransform}
-              onActivate={onActivate}
-              onDragging={(on) => {
-                live.current = on;
+            <MaskOverlay
+              view={view}
+              frame={{
+                cx: maskPl!.cx,
+                cy: maskPl!.cy,
+                w: maskPl!.w,
+                h: maskPl!.h,
+                rad: maskPl!.rad,
               }}
+              mask={maskClip.colorGrade!.mask!}
+              onChange={maskEdit!.onChange}
+              onDone={maskEdit!.onDone}
             />
           </div>
+        ) : (
+          onSelect &&
+          onTransform &&
+          box &&
+          box.width > 0 &&
+          sequence.items.length > 0 && (
+            <div
+              className="seq-xform-frame"
+              style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+            >
+              <TransformOverlay
+                sequence={sequence}
+                frame={frame}
+                selected={selected}
+                active={!disabled && !playing && !preparing}
+                onSelect={onSelect}
+                onTransform={onTransform}
+                onActivate={onActivate}
+                onDragging={(on) => {
+                  live.current = on;
+                }}
+              />
+            </div>
+          )
         )}
         {!sequence.items.length && (
           <div className="seq-empty">

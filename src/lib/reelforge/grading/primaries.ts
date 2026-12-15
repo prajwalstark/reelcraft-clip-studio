@@ -3,6 +3,7 @@
 // Luma vs Sat). Pure model + CPU reference; the GPU shader in gpu.ts implements the same math
 // and is tested against `applyColorGrade`.
 import type { Rgb } from "./looks";
+import { readMask, type GradeMask } from "./mask";
 
 /** A colour wheel: puck position (x, y) inside the unit disc, plus a master (luminance) value. */
 export interface Wheel {
@@ -27,6 +28,8 @@ export interface ColorGrade {
   pivot: number; // 0..1
   saturation: number; // 0..2, 1 = neutral
   curves: Partial<Record<CurveKind, CurvePoints>>;
+  /** Limit the wheels and curves to part of the picture (a power window). */
+  mask?: GradeMask | undefined;
 }
 
 const W0: Wheel = { x: 0, y: 0, master: 0 };
@@ -205,6 +208,13 @@ export function gradeActive(g: ColorGrade | undefined | null): boolean {
   );
 }
 
+/**
+ * Whether a grade is worth keeping on a clip: anything active, or a mask drawn ready for the
+ * grade (a mask alone changes nothing on screen, so it never makes a clip "graded").
+ */
+export const gradeKept = (g: ColorGrade | undefined | null): boolean =>
+  !!g && (gradeActive(g) || !!g.mask);
+
 // ---------- CPU reference (identical math to the shader) ----------
 export const LUMA: Rgb = [0.2126, 0.7152, 0.0722];
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -290,7 +300,7 @@ function readCurve(pts: unknown): CurvePoints | null {
   }
   return out.sort((a, b) => a[0] - b[0]);
 }
-/** Normalise untrusted grade data (from a project file); null when absent or neutral. */
+/** Normalise untrusted grade data (from a project file); null when absent, or neutral with no mask. */
 export function readColorGrade(x: unknown): ColorGrade | null {
   if (!x || typeof x !== "object") return null;
   const o = x as Partial<ColorGrade>;
@@ -312,5 +322,7 @@ export function readColorGrade(x: unknown): ColorGrade | null {
     saturation: num(o.saturation, 1, 0, 2),
     curves,
   };
-  return gradeActive(g) ? g : null;
+  const mask = readMask(o.mask);
+  if (mask) g.mask = mask;
+  return gradeKept(g) ? g : null;
 }

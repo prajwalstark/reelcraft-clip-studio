@@ -44,6 +44,12 @@ type DecodedFrame = Exclude<FrameSource, HTMLVideoElement>;
 const isDecodedFrame = (v: FrameSource): v is DecodedFrame =>
   typeof (v as Partial<DecodedFrame>).draw === "function";
 
+/** Where the source picture is drawn on the output frame at time `t` (framing plus template zoom). */
+export function pictureLayout(iw: number, ih: number, outW: number, outH: number, framing: Framing, t: number, clip?: Clip) {
+  const motion = clip ? templateFrame(clip, t) : null;
+  return computeLayout(iw, ih, outW, outH, motion ? { ...framing, zoom: framing.zoom * motion.zoom } : framing);
+}
+
 export function drawFrame(
   ctx: CanvasRenderingContext2D,
   video: FrameSource,
@@ -63,7 +69,7 @@ export function drawFrame(
   const iw = decoded ? decoded.width : (video as HTMLVideoElement).videoWidth;
   const ih = decoded ? decoded.height : (video as HTMLVideoElement).videoHeight;
   if (iw) {
-    const l = computeLayout(iw, ih, outW, outH, motion ? { ...framing, zoom: framing.zoom * motion.zoom } : framing);
+    const l = pictureLayout(iw, ih, outW, outH, framing, t, clip);
     ctx.save();
     ctx.filter = clip ? videoFilter(clip, outH) : "none";
     if (decoded) decoded.draw(ctx, l.dx, l.dy, l.dw, l.dh);

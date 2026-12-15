@@ -61,6 +61,7 @@ import { TitleControls } from "./TitleControls";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
 import { SmartCutPanel } from "./SmartCutPanel";
 import { SequenceColourMatch } from "./SequenceColourMatch";
+import { setMaskEditTarget, useMaskEditTarget } from "@/lib/reelforge/grading/mask-edit";
 import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
 import { NotesPanel } from "./NotesPanel";
 import { BrandKitPanel } from "./BrandKitPanel";
@@ -455,6 +456,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       return { ...s, enhancement: next };
     });
   const outputSize = dimensions(sequence, resolution);
+  const maskEditing = useMaskEditTarget();
   const clip = sequence.items.find((c) => c.id === selected),
     sourceAsset = sequence.assets.find((a) => a.id === source);
   const patch = (p: Partial<Item>) => {
@@ -1055,6 +1057,24 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               return c ? patchItem(s, id, valuesPatch(c, at, values)) : s;
             }, gesture)
           }
+          maskEdit={
+            clip &&
+            maskEditing === clip.id &&
+            clip.colorGrade?.mask &&
+            !trackOf(sequence, clip.track).locked
+              ? {
+                  id: clip.id,
+                  onChange: (mask, gesture) =>
+                    commit((s) => {
+                      const c = s.items.find((x) => x.id === clip.id);
+                      return c?.colorGrade
+                        ? patchItem(s, c.id, { colorGrade: { ...c.colorGrade, mask } })
+                        : s;
+                    }, gesture),
+                  onDone: () => setMaskEditTarget(null),
+                }
+              : undefined
+          }
         />
         <aside className="seq-inspector">
           <div className="seq-panel-heading">INSPECTOR</div>
@@ -1369,6 +1389,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                         <div className="seq-colour-body">
                           <ScopesPanel note="Measures the program monitor (all tracks, after the Video Enhancer)." />
                           <GradeControls
+                            maskTarget={clip.id}
                             value={clip.colorGrade}
                             onChange={(colorGrade) =>
                               commit(
