@@ -61,6 +61,7 @@ export function gradeJobFor(x: Gradable): GradeJob | null {
     curves: cg && curvesActive(cg.curves) ? curveTable(cg.curves) : null,
     look,
     intensity: g?.intensity ?? 1,
+    mask: cg?.mask ?? null,
   };
 }
 

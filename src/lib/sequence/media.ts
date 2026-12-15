@@ -336,7 +336,15 @@ export class MediaSession {
         lctx.imageSmoothingQuality = "high";
         lctx.clearRect(0, 0, lw, lh);
         lctx.drawImage(image, src.x, src.y, src.w, src.h, 0, 0, lw, lh);
-        renderer.apply(lctx, job, 0, 0, lw, lh);
+        // The layer holds the cropped picture; a mask is placed on the whole (uncropped) one.
+        const fw = Math.max(1e-3, 1 - pl.crop.l - pl.crop.r),
+          fh = Math.max(1e-3, 1 - pl.crop.t - pl.crop.b);
+        renderer.apply(lctx, job, 0, 0, lw, lh, {
+          x: (-pl.crop.l / fw) * lw,
+          y: (-pl.crop.t / fh) * lh,
+          w: lw / fw,
+          h: lh / fh,
+        });
         picture = layer;
         Object.assign(src, { x: 0, y: 0, w: lw, h: lh });
       }

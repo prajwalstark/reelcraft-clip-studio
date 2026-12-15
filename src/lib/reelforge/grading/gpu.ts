@@ -2,6 +2,7 @@
 // curves and an imported look (3D/1D LUT or CDL) in one pass, the same for preview and export. Uses WebGL2 (3D textures, half-float LUT storage with hardware trilinear
 // filtering). The CPU reference in looks.ts is what the shader is tested against.
 import type { Look, LookTransform } from "./looks";
+import type { GradeMask } from "./mask";
 import { CURVE_ROWS, CURVE_SIZE, type PrimaryParams } from "./primaries";
 
 /** Everything one grading pass applies; any part may be absent. */
@@ -11,6 +12,16 @@ export interface GradeJob {
   curves?: { table: Float32Array; key: string } | null;
   look?: Look | null;
   intensity?: number;
+  /** Limits the primaries and curves (not the look) to part of the picture. */
+  mask?: GradeMask | null;
+}
+
+/** The clip's whole picture on the canvas, in canvas pixels (masks are placed relative to it). */
+export interface PictureRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 const VERTEX = `#version 300 es
@@ -31,6 +42,8 @@ uniform vec3 slope; uniform vec3 offs; uniform vec3 power; uniform float sat;
 uniform int hasPrimary; uniform vec3 wb; uniform vec3 pofs; uniform vec3 plift; uniform vec3 pgamma;
 uniform vec3 pgain; uniform float pcon; uniform float ppiv; uniform float psat;
 uniform int hasCurves;
+uniform int hasMask; uniform vec2 vsize; uniform vec4 mrect; uniform vec4 mbox; uniform vec2 mrot;
+uniform float mfeather; uniform int mshape; uniform int minvert;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 float tap(float u) { return (u * (size - 1.0) + 0.5) / size; }
 float crv(int row, float x) { return texture(curves, vec2((clamp(x, 0.0, 1.0) * 255.0 + 0.5) / 256.0, (float(row) + 0.5) / 7.0)).r; }
@@ -46,9 +59,24 @@ vec3 rgb2hsv(vec3 c) {
 }
 float hk(float n, vec3 hsv) { float k = mod(n + hsv.x * 6.0, 6.0); return hsv.z - hsv.z * hsv.y * max(0.0, min(min(k, 4.0 - k), 1.0)); }
 vec3 hsv2rgb(vec3 hsv) { return vec3(hk(5.0, hsv), hk(3.0, hsv), hk(1.0, hsv)); }
+// Same math as maskWeight() in mask.ts. mrect: the picture on the canvas (px); mbox: the
+// mask's centre and size in picture fractions; mrot: (cos, sin) of its rotation.
+float maskWeight() {
+  vec2 p = vec2(uv.x * vsize.x, (1.0 - uv.y) * vsize.y);
+  vec2 pic = (p - mrect.xy) / mrect.zw;
+  float aspect = mrect.z / mrect.w;
+  vec2 d = vec2((pic.x - mbox.x) * aspect, pic.y - mbox.y);
+  vec2 r = vec2(d.x * mrot.x + d.y * mrot.y, -d.x * mrot.y + d.y * mrot.x);
+  vec2 q = abs(r) / max(vec2(mbox.z * aspect, mbox.w) * 0.5, vec2(1e-6));
+  float dist = mshape == 0 ? length(q) : max(q.x, q.y);
+  float w = mfeather <= 1e-4 ? step(dist, 1.0)
+    : 1.0 - smoothstep(max(0.0, 1.0 - mfeather), 1.0 + mfeather, dist);
+  return minvert == 1 ? 1.0 - w : w;
+}
 void main() {
   vec4 s = texture(image, uv);
   vec3 c = s.rgb;
+  vec3 ungraded = c;
   if (hasPrimary == 1) {
     c = c * wb + pofs;
     c = c + plift * (1.0 - c);
@@ -68,6 +96,7 @@ void main() {
     c = hsv2rgb(hsv);
   }
   c = clamp(c, 0.0, 1.0);
+  if (hasMask == 1) c = mix(ungraded, c, maskWeight());
   if (mode > 0) {
     vec3 u = clamp((c - dmin) / (dmax - dmin), 0.0, 1.0);
     vec3 g;
@@ -176,6 +205,14 @@ export class LookRenderer {
       "ppiv",
       "psat",
       "hasCurves",
+      "hasMask",
+      "vsize",
+      "mrect",
+      "mbox",
+      "mrot",
+      "mfeather",
+      "mshape",
+      "minvert",
     ])
       this.u[n] = gl.getUniformLocation(program, n);
     gl.uniform1i(this.u["image"]!, 0);
@@ -293,9 +330,18 @@ export class LookRenderer {
   /**
    * Grade the rectangle (x, y, w, h) of `ctx`'s canvas in place: primaries, then curves, then the
    * look at its intensity. Pixels outside the rectangle (letterbox bars, later text layers) are
-   * untouched. Does nothing when the job has nothing to apply.
+   * untouched. Does nothing when the job has nothing to apply. `picture` is where the clip's
+   * whole (uncropped) picture lies, for placing the job's mask; it defaults to the rectangle.
    */
-  apply(ctx: CanvasRenderingContext2D, job: GradeJob, x: number, y: number, w: number, h: number) {
+  apply(
+    ctx: CanvasRenderingContext2D,
+    job: GradeJob,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    picture: PictureRect = { x, y, w, h },
+  ) {
     const look = job.look && (job.intensity ?? 1) > 0 ? job.look : null;
     if (!job.primary && !job.curves && !look) return;
     const gl = this.gl;
@@ -336,6 +382,25 @@ export class LookRenderer {
       gl.uniform1f(this.u["pcon"]!, p.contrast);
       gl.uniform1f(this.u["ppiv"]!, p.pivot);
       gl.uniform1f(this.u["psat"]!, p.saturation);
+    }
+    // Mask (only with something for it to limit)
+    const m = job.mask && (p || job.curves) ? job.mask : null;
+    gl.uniform1i(this.u["hasMask"]!, m ? 1 : 0);
+    if (m) {
+      const a = (m.rotation * Math.PI) / 180;
+      gl.uniform2f(this.u["vsize"]!, W, H);
+      gl.uniform4f(
+        this.u["mrect"]!,
+        picture.x,
+        picture.y,
+        Math.max(1e-3, picture.w),
+        Math.max(1e-3, picture.h),
+      );
+      gl.uniform4f(this.u["mbox"]!, m.x, m.y, m.w, m.h);
+      gl.uniform2f(this.u["mrot"]!, Math.cos(a), Math.sin(a));
+      gl.uniform1f(this.u["mfeather"]!, m.feather);
+      gl.uniform1i(this.u["mshape"]!, m.shape === "ellipse" ? 0 : 1);
+      gl.uniform1i(this.u["minvert"]!, m.invert ? 1 : 0);
     }
     // Curves (re-uploaded only when they change)
     gl.uniform1i(this.u["hasCurves"]!, job.curves ? 1 : 0);

@@ -9,7 +9,14 @@ import {
   ASPECTS, clampRange, clipCaptions, fmtTC, makeClips, parseSubtitles, splitClip, uid, validateClip,
   type Aspect, type Caption, type CaptionAnimation, type Clip, type Framing,
 } from "@/lib/reelforge/core";
-import { drawFrame } from "@/lib/reelforge/render";
+import { drawFrame, pictureLayout } from "@/lib/reelforge/render";
+import { MaskOverlay } from "./MaskOverlay";
+import {
+  maskEditTarget,
+  setMaskEditTarget,
+  useMaskEditTarget,
+} from "@/lib/reelforge/grading/mask-edit";
+import type { PictureFrame } from "@/lib/reelforge/grading/mask";
 import { downloadBlob, pickFormat } from "@/lib/reelforge/exporter";
 import { fastExportSupported } from "@/lib/reelforge/fast-export";
 import {
@@ -173,6 +180,9 @@ function Preview() {
   const safe = useStore((s) => s.rt.safeZone);
   const vref = useRef<HTMLVideoElement>(null);
   const cref = useRef<HTMLCanvasElement>(null);
+  // Mask editing on the preview: where the source picture is drawn (canvas px), kept current.
+  const maskEditing = useMaskEditTarget();
+  const [picture, setPicture] = useState<PictureFrame | null>(null);
   const aspect = clip?.framing.aspect ?? "9:16";
   const out = ASPECTS[aspect];
   const pw = Math.round(out.w / 2), ph = Math.round(out.h / 2);
@@ -204,6 +214,23 @@ function Preview() {
       }
       const ctx = c.getContext("2d");
       if (ctx) drawFrame(ctx, v, c.width, c.height, cl.framing, s.project.burnIn ? s.project.captions : null, s.project.captionStyle, v.currentTime, cl);
+      if (maskEditTarget() === cl.id && v.videoWidth) {
+        const l = pictureLayout(
+          v.videoWidth,
+          v.videoHeight,
+          c.width,
+          c.height,
+          cl.framing,
+          v.currentTime,
+          cl,
+        );
+        const next = { cx: l.dx + l.dw / 2, cy: l.dy + l.dh / 2, w: l.dw, h: l.dh, rad: 0 };
+        setPicture((old) =>
+          old && old.cx === next.cx && old.cy === next.cy && old.w === next.w && old.h === next.h
+            ? old
+            : next,
+        );
+      }
     };
     raf = requestAnimationFrame(loop);
     return () => {
@@ -232,6 +259,19 @@ function Preview() {
               <div className="pointer-events-none absolute inset-x-0 top-0 h-[10%] safe-hatch rounded-t-md" />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[20%] safe-hatch rounded-b-md" />
             </>
+          )}
+          {clip?.colorGrade?.mask && maskEditing === clip.id && picture && !playing && (
+            <MaskOverlay
+              view={{ width: pw, height: ph }}
+              frame={picture}
+              mask={clip.colorGrade.mask}
+              onChange={(mask, gesture) => {
+                const cur = activeClip(getState());
+                if (cur?.colorGrade)
+                  updateClip(cur.id, { colorGrade: { ...cur.colorGrade, mask } }, gesture);
+              }}
+              onDone={() => setMaskEditTarget(null)}
+            />
           )}
         </div>
       </div>
