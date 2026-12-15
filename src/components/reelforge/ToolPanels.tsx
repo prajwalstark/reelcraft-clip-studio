@@ -15,6 +15,7 @@ import {
 import { LooksPanel } from "./LooksPanel";
 import { ColorGradePanel } from "./ColorGradePanel";
 import { ScopesPanel } from "./ScopesPanel";
+import { ShortsColourMatch } from "./ShortsColourMatch";
 
 const field = "w-full rounded border bg-background p-2 text-xs";
 function Slider({
@@ -90,6 +91,7 @@ export function ColorPanel({ clip }: { clip: Clip }) {
     <div className="space-y-4">
       <ScopesPanel />
       <ColorGradePanel clip={clip} />
+      <ShortsColourMatch clip={clip} />
       <LooksPanel clip={clip} />
       <p className="text-xs text-muted-foreground">
         Basic adjustments, applied before the look. Applied to the video in preview and export; text
