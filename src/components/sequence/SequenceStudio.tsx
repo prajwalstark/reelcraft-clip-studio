@@ -60,6 +60,7 @@ import { SequencePreview } from "./SequencePreview";
 import { TitleControls } from "./TitleControls";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
 import { SmartCutPanel } from "./SmartCutPanel";
+import { SequenceColourMatch } from "./SequenceColourMatch";
 import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
 import { NotesPanel } from "./NotesPanel";
 import { BrandKitPanel } from "./BrandKitPanel";
@@ -1386,6 +1387,12 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                               }));
                               toast.success("Applied this grade to every unlocked video clip.");
                             }}
+                          />
+                          <SequenceColourMatch
+                            sequence={sequence}
+                            files={files}
+                            clip={clip}
+                            apply={(edit) => commit(edit)}
                           />
                           <LookControls
                             value={clip.grade}
