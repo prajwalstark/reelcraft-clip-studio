@@ -24,9 +24,11 @@ import type { Caption, CaptionStyle, Clip } from "./core";
 import {
   audioGain,
   audioOf,
+  keptRanges,
   outputDuration,
   outputSize,
   settingsOf,
+  sourceTime,
   speedOf,
   type ExportSettings,
 } from "./editing";
@@ -61,9 +63,43 @@ export interface FastExportOptions {
 /** Output-time → source-time frame timestamps for a clip (exported for tests). */
 export function frameTimes(clip: Clip, fps: number) {
   const frames = Math.max(1, Math.round(outputDuration(clip) * fps));
-  const speed = speedOf(clip);
   const last = clip.end - 1e-3;
-  return Array.from({ length: frames }, (_, i) => Math.min(last, clip.start + (i / fps) * speed));
+  // Speed applied and removed stretches skipped, the same mapping the preview uses.
+  return Array.from({ length: frames }, (_, i) => Math.min(last, sourceTime(clip, i / fps)));
+}
+
+/** Seconds of fade-out/fade-in either side of each join where a stretch was removed. */
+const SPLICE_FADE = 0.004;
+/**
+ * Keep only the clip's kept stretches of audio that starts at `clip.start`, joined end to end.
+ * Each join gets a few milliseconds of fade-out and fade-in so it doesn't click; the length is
+ * exactly the kept time, so sound stays in step with the picture. Exported for tests.
+ */
+export function spliceAudio(channels: Planar, clip: Clip, rate = AUDIO_RATE): Planar {
+  const kept = keptRanges(clip);
+  if (kept.length === 1 && kept[0]![0] === clip.start && kept[0]![1] === clip.end) return channels;
+  const fade = Math.max(1, Math.round(SPLICE_FADE * rate));
+  const pieces = kept.map(([a, b]) => [
+    Math.round((a - clip.start) * rate),
+    Math.round((b - clip.start) * rate),
+  ]);
+  const length = pieces.reduce((t, [a, b]) => t + Math.max(0, b! - a!), 0);
+  return channels.map((src) => {
+    const out = new Float32Array(length);
+    let at = 0;
+    pieces.forEach(([a, b], i) => {
+      const part = src.subarray(Math.max(0, a!), Math.min(src.length, b!));
+      out.set(part, at);
+      const n = Math.min(fade, Math.floor(part.length / 2));
+      for (let j = 0; j < n; j++) {
+        const w = j / n;
+        if (i > 0) out[at + j]! *= w; // fade in after a join
+        if (i < pieces.length - 1) out[at + part.length - 1 - j]! *= w; // fade out before one
+      }
+      at += b! - a!;
+    });
+    return out;
+  }) as Planar;
 }
 
 /** Decode [clip.start, clip.end) of the audio track to planar stereo at its native rate. */
@@ -126,6 +162,7 @@ async function shapeAudio(
     const rendered = await offline.startRendering();
     channels = [rendered.getChannelData(0).slice(), rendered.getChannelData(1).slice()];
   }
+  channels = spliceAudio(channels, clip);
   const speed = speedOf(clip);
   if (speed !== 1) channels = timeStretch(channels, AUDIO_RATE, speed);
   const length = Math.round(outputDuration(clip) * AUDIO_RATE);
@@ -137,7 +174,7 @@ async function shapeAudio(
   // Volume and fades, evaluated per 1 ms block on the same curve as preview/real-time export.
   const block = AUDIO_RATE / 1000;
   for (let b = 0; b < length; b += block) {
-    const g = audioGain(clip, clip.start + (b / AUDIO_RATE) * speed);
+    const g = audioGain(clip, sourceTime(clip, b / AUDIO_RATE));
     for (const ch of shaped)
       for (let i = b; i < Math.min(length, b + block); i++)
         ch[i]! = Math.max(-1, Math.min(1, ch[i]! * g));

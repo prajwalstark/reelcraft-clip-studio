@@ -1,4 +1,12 @@
-import { audioGain, outputDuration, outputSize, speedOf, type ExportSettings } from "./editing";
+import {
+  audioGain,
+  cutAt,
+  outputDuration,
+  outputSize,
+  outputTime,
+  speedOf,
+  type ExportSettings,
+} from "./editing";
 // Real-time browser export: canvas compositing + source audio via WebAudio -> MediaRecorder.
 import { type Caption, type CaptionStyle, type Clip } from "./core";
 import { drawFrame } from "./render";
@@ -191,14 +199,22 @@ export function exportClip(opts: {
         await video.play();
         if (done) return;
         lastAdvance = performance.now();
-        const span = clip.end - clip.start;
+        const total = Math.max(0.001, outputDuration(clip));
         // A detached video can starve requestVideoFrameCallback. Use a bounded
         // compositor clock so the recording receives frames throughout playback.
         timer = window.setInterval(() => {
           if (done || finishing) return;
+          // Skip stretches removed by Smart cut (silenced while the jump settles).
+          const cut = cutAt(clip, video.currentTime);
+          if (cut) {
+            if (gain) gain.gain.setTargetAtTime(0, audioCtx!.currentTime, 0.002);
+            video.currentTime = cut[1];
+            lastAdvance = performance.now();
+            return;
+          }
           if (gain) gain.gain.setTargetAtTime(audioGain(clip, video.currentTime), audioCtx!.currentTime, 0.005);
           draw();
-          onProgress(Math.min(1, Math.max(0, (video.currentTime - clip.start) / span)));
+          onProgress(Math.min(1, Math.max(0, outputTime(clip, video.currentTime) / total)));
           if (video.currentTime >= clip.end || video.ended) finish();
           if (video.currentTime > lastTime + 0.001) { lastTime = video.currentTime; lastAdvance = performance.now(); }
           if (!done && !finishing && performance.now() - lastAdvance > 15_000) fail(new Error("Export playback stalled. Keep the tab visible, reload the source, and try again."));

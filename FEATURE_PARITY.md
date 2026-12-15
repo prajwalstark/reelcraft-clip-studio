@@ -164,6 +164,14 @@ Pin review notes to moments of a Sequence Studio timeline — "cut the pause her
 
 Verified in Chromium: N at 2 s pinned a note with its text focused and ＋ Note pinned one at 7 s; the ruler showed both pins and the toolbar "Notes (2)"; just after 2 s the monitor showed the first note; ticking it done updated the count and Undo/Redo restored it; Download .txt gave both lines with timecodes; both notes survived a reload (clicking a pin focused its note); and the exported XML, read back with OpenTimelineIO, carried them as markers at frames 60 and 210.
 
+## Smart cut in the Shorts editor
+
+The Shorts editor's **Clip** tab has **Smart cut** too: it listens to the selected short on this device and proposes cuts for pauses, filler words, stutters and retakes inside it — the same detection, settings and review list as in Sequence Studio (click a time to jump there; untick what to keep). **Apply** removes the chosen stretches from inside the clip; the clip's in and out points don't change, the stretches are drawn striped on the timeline, and **Restore all** (or Undo) brings them back.
+
+Removed stretches are skipped everywhere a short is played or made: the preview jumps over them, the frame-exact export maps every output frame and splices the audio to the kept stretches (with a few milliseconds of fade at each join and no change in length, so sound stays in step with the picture), the real-time export skips them while recording, and the output length, audio fades, template animation, title durations and the clip's SRT captions all use the shortened timing (a caption wholly inside a cut is left out). Speed changes still apply on top. Trimming the clip afterwards keeps whichever removed stretches are still inside it.
+
+Verified in Chromium with the real Accurate model on the 24.8 s talking clip: Find cuts proposed the four pauses and the retake; applying them left four removed stretches (the pause and retake next to each other joined) and the clip read 24.8 s → 15.2 s; playing from just before the first stretch jumped from 3.15 s to 7.44 s and carried on; and the exported 1080×1920 short was 15.22 s long with no silence of 0.5 s or more (ffmpeg's silence detection). Unit tests cover the source/output time mapping, merging and clamping, the never-remove-everything guard, audio fades, SRT retiming, template timing, export frame times, audio splicing and saving.
+
 ## Export to Premiere Pro and DaVinci Resolve
 
 **Export XML (Premiere/Resolve)** in Sequence Studio's header saves the timeline as Final Cut Pro 7 XML, the interchange format both editors import, so you can finish the edit there:
