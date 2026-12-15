@@ -44,6 +44,39 @@ export function cannotAnalyse(s: Sequence, c: Item | undefined, files: Files): s
   return null;
 }
 
+/** What a speech analysis heard in a stretch of a file (times from the stretch's start). */
+export interface Heard {
+  words: Word[];
+  env: Float32Array;
+  duration: number;
+}
+
+/**
+ * Transcribe [start, end) of a file's audio on this device and measure its loudness; `done`
+ * receives what was heard. Shared by Sequence Studio and the Shorts editor.
+ */
+export async function analyseRange(
+  file: File,
+  start: number,
+  end: number,
+  opts: { model: ModelKey; language: string },
+  done: (h: Heard) => void,
+) {
+  if (isBusy()) return;
+  const duration = end - start;
+  if (!(duration >= 0.5)) return failJob("smartcut", "Choose at least half a second to analyse.");
+  await runJob("smartcut", async (signal) => {
+    reportReading(0);
+    const samples = await decodeRange(file, start, end, signal, reportReading);
+    const words = await transcribeSamples(samples, 0, opts, signal);
+    done({ words, env: loudness(samples), duration });
+    return {
+      added: words.length,
+      detail: words.length ? `Heard ${words.length} words.` : "No speech was heard here.",
+    };
+  });
+}
+
 /** Transcribe the clip's speech and measure it; `done` receives the analysis. */
 export async function analyseClip(
   s: Sequence,
@@ -57,27 +90,7 @@ export async function analyseClip(
   if (problem) return failJob("smartcut", problem);
   const file = files.get(c.assetId)!;
   const duration = c.frames / s.fps;
-  await runJob("smartcut", async (signal) => {
-    reportReading(0);
-    const samples = await decodeRange(
-      file,
-      c.sourceIn,
-      c.sourceIn + duration,
-      signal,
-      reportReading,
-    );
-    const words = await transcribeSamples(samples, 0, opts, signal);
-    done({
-      itemId: c.id,
-      sourceIn: c.sourceIn,
-      frames: c.frames,
-      words,
-      env: loudness(samples),
-      duration,
-    });
-    return {
-      added: words.length,
-      detail: words.length ? `Heard ${words.length} words.` : "No speech was heard in this clip.",
-    };
-  });
+  await analyseRange(file, c.sourceIn, c.sourceIn + duration, opts, (h) =>
+    done({ itemId: c.id, sourceIn: c.sourceIn, frames: c.frames, ...h }),
+  );
 }

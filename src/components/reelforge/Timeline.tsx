@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { clampRange, fmtTC, type Clip } from "@/lib/reelforge/core";
-import { snapTime, timelineTime } from "@/lib/reelforge/editing";
+import { cutsOf, snapTime, timelineTime } from "@/lib/reelforge/editing";
 import { getState, seek, setRt, updateClip, useStore } from "@/lib/reelforge/store";
 
 export function Timeline() {
@@ -133,6 +133,20 @@ export function Timeline() {
                 style={{ left: pct(c.start), width: pct(c.end - c.start) }}
               >
                 <span className="truncate">{c.title}</span>
+                {cutsOf(c).map(([a, b]) => (
+                  <i
+                    key={`${a}-${b}`}
+                    aria-hidden="true"
+                    title="Removed by Smart cut"
+                    className="pointer-events-none absolute inset-y-0 border-x border-red-400/80"
+                    style={{
+                      left: `${((a - c.start) / (c.end - c.start)) * 100}%`,
+                      width: `${((b - a) / (c.end - c.start)) * 100}%`,
+                      background:
+                        "repeating-linear-gradient(135deg, rgba(248,113,113,.55) 0 4px, rgba(248,113,113,.22) 4px 8px)",
+                    }}
+                  />
+                ))}
                 {c.id === activeId && (
                   <>
                     <div

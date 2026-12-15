@@ -10,6 +10,7 @@ import {
   type GradeSettings,
   type Project,
 } from "./core";
+import { cutsOf, outputDuration, outputTime as outputTimeOf } from "./cuts";
 
 export interface ColorSettings {
   enabled: boolean;
@@ -63,9 +64,7 @@ const hex = (x: unknown, fallback = "#ffffff") =>
 export function speedOf(c: Clip) {
   return bounded(c.speed, 1, 0.5, 2);
 }
-export function outputDuration(c: Clip) {
-  return (c.end - c.start) / speedOf(c);
-}
+export { outputDuration, outputTime, sourceTime, cutsOf, keptRanges, cutAt } from "./cuts";
 export function colorOf(c: Clip): ColorSettings {
   const s = c.color;
   return {
@@ -108,7 +107,8 @@ export function audioGain(c: Clip, sourceTime: number) {
   const scale = Math.min(1, duration / (a.fadeIn + a.fadeOut || 1));
   const fi = a.fadeIn * scale,
     fo = a.fadeOut * scale;
-  const t = (sourceTime - c.start) / speedOf(c);
+  // Output seconds, so fades sit at the start and end of the finished short (cuts skipped).
+  const t = outputTimeOf(c, sourceTime);
   return a.volume * Math.max(0, Math.min(1, fi ? t / fi : 1, fo ? (duration - t) / fo : 1));
 }
 export function videoFilter(c: Clip, height: number) {
@@ -137,13 +137,16 @@ export function outputSize(c: Clip, settings?: ExportSettings) {
   };
 }
 export function clipSRT(captions: Caption[], c: Clip) {
-  const speed = speedOf(c);
+  // Caption times in the finished short: speed applied, removed stretches skipped; a caption
+  // wholly inside a cut is dropped.
   return toSRT(
-    clipCaptions(captions, c.start, c.end).map((x) => ({
-      ...x,
-      start: x.start / speed,
-      end: x.end / speed,
-    })),
+    clipCaptions(captions, c.start, c.end)
+      .map((x) => ({
+        ...x,
+        start: Math.round(outputTimeOf(c, c.start + x.start) * 1000) / 1000,
+        end: Math.round(outputTimeOf(c, c.start + x.end) * 1000) / 1000,
+      }))
+      .filter((x) => x.end - x.start > 0.04),
   );
 }
 /** Capture all render inputs when queued; subsequent edits cannot change a job. */
@@ -212,7 +215,13 @@ export function readProject(value: unknown): Project {
     )
       throw new Error("Invalid clip or duplicate clip ID");
     ids.add(c.id);
-    const { template: rawTemplate, grade: rawGrade, colorGrade: rawColor, ...rest } = c;
+    const {
+      template: rawTemplate,
+      grade: rawGrade,
+      colorGrade: rawColor,
+      cuts: _rawCuts,
+      ...rest
+    } = c;
     const colorGrade = readColorGrade(rawColor);
     const template = normalizeTemplate(rawTemplate);
     const grade =
@@ -225,6 +234,7 @@ export function readProject(value: unknown): Project {
       ...(grade ? { grade } : {}),
       ...(colorGrade ? { colorGrade } : {}),
       speed: speedOf(c),
+      ...(cutsOf(c).length ? { cuts: cutsOf(c) } : {}),
       color: colorOf(c),
       audio: audioOf(c),
       overlay: titleOf(c),

@@ -32,6 +32,8 @@ export interface Clip {
   grade?: GradeSettings | undefined;
   /** Resolve-style primaries (wheels, contrast, saturation…) and curves. */
   colorGrade?: ColorGrade | undefined;
+  /** Stretches removed from inside the clip (source seconds), e.g. by Smart cut. */
+  cuts?: [number, number][] | undefined;
 }
 export interface GradeSettings {
   lookId: string | null;

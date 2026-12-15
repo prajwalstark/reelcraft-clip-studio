@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ExternalLink, Layers, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { commit, media, seek, setRt, updateClip, useStore } from "@/lib/reelforge/store";
-import { outputDuration, speedOf, titleOf } from "@/lib/reelforge/editing";
+import { outputDuration, outputTime, sourceTime, titleOf } from "@/lib/reelforge/editing";
 import {
   applyVideoTemplate,
   findTemplate,
@@ -195,15 +195,15 @@ export function TemplatesPanel({ clip }: { clip: Clip }) {
               min={0.1}
               max={outputDuration(clip)}
               step={0.1}
-              value={Number(((title.end - title.start) / speedOf(clip)).toFixed(2))}
+              value={Number(
+                (outputTime(clip, title.end) - outputTime(clip, title.start)).toFixed(2),
+              )}
               onChange={(e) => {
                 const value = e.target.valueAsNumber;
                 if (Number.isFinite(value))
                   patchTitle({
                     start: clip.start,
-                    end:
-                      clip.start +
-                      Math.min(outputDuration(clip), Math.max(0.1, value)) * speedOf(clip),
+                    end: sourceTime(clip, Math.min(outputDuration(clip), Math.max(0.1, value))),
                   });
               }}
             />

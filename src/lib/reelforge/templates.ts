@@ -1,5 +1,6 @@
 import type { CaptionStyle, Clip } from "./core";
 import type { ColorSettings } from "./editing";
+import { outputDuration, outputTime, sourceTime as sourceAt } from "./cuts";
 
 export type TemplateId = "weekend" | "rhythm" | "momentum" | "prism" | "spotlight";
 export interface TemplateSettings {
@@ -147,7 +148,6 @@ export function normalizeTemplate(value: unknown): TemplateSettings | null {
 export function applyVideoTemplate(clip: Clip, id: TemplateId): Clip {
   const p = findTemplate(id);
   if (!p) return clip;
-  const speed = finite(clip.speed, 1, 0.5, 2);
   return {
     ...clip,
     color: { ...p.color },
@@ -156,7 +156,7 @@ export function applyVideoTemplate(clip: Clip, id: TemplateId): Clip {
       enabled: true,
       text: clip.overlay?.enabled && clip.overlay.text ? clip.overlay.text : p.title,
       start: clip.start,
-      end: Math.min(clip.end, clip.start + p.titleSeconds * speed),
+      end: Math.min(clip.end, sourceAt(clip, p.titleSeconds)),
       size: p.titleSize,
       x: 0.5,
       y: p.titleY,
@@ -169,9 +169,9 @@ export function applyVideoTemplate(clip: Clip, id: TemplateId): Clip {
 export function templateFrame(clip: Clip, sourceTime: number) {
   const settings = normalizeTemplate(clip.template);
   if (!settings?.enabled) return null;
-  const speed = finite(clip.speed, 1, 0.5, 2),
-    duration = Math.max(0.001, (clip.end - clip.start) / speed);
-  const seconds = Math.max(0, (sourceTime - clip.start) / speed),
+  // Output seconds: speed applied and removed stretches skipped.
+  const duration = Math.max(0.001, outputDuration(clip));
+  const seconds = Math.max(0, outputTime(clip, sourceTime)),
     progress = unit(seconds / duration);
   const strength = settings.intensity;
   const pulse = 0.5 - 0.5 * Math.cos((2 * Math.PI * seconds * settings.tempo) / 60);
@@ -187,8 +187,8 @@ export function templateFrame(clip: Clip, sourceTime: number) {
             : 0.06 * progress);
   const titleStart = clip.overlay?.start ?? clip.start,
     titleEnd = clip.overlay?.end ?? clip.end;
-  const titleDuration = Math.max(0.001, (titleEnd - titleStart) / speed),
-    titleTime = (sourceTime - titleStart) / speed;
+  const titleDuration = Math.max(0.001, outputTime(clip, titleEnd) - outputTime(clip, titleStart)),
+    titleTime = seconds - outputTime(clip, titleStart);
   const fade = Math.min(0.45, titleDuration / 3);
   const entry = smooth(titleTime / fade),
     exit = smooth((titleDuration - titleTime) / fade);

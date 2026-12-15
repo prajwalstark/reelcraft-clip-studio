@@ -17,10 +17,11 @@ import {
   getState, importProjectJSON, loadSource, media, newProjectAction, redo, removeJob, seek, setRt,
   undo, updateClip, useStore, type Tab,
 } from "@/lib/reelforge/store";
-import { audioGain, speedOf, outputDuration } from '@/lib/reelforge/editing';
+import { audioGain, speedOf, outputDuration, outputTime, cutAt } from '@/lib/reelforge/editing';
 import { ColorPanel, AudioPanel, SpeedControl, TitlesPanel, MarkersPanel, QualityControls } from './ToolPanels';
 import { TemplatesPanel } from "./TemplatesPanel";
 import { AutoCaptions } from "./AutoCaptions";
+import { SmartCut } from "./SmartCut";
 import { addScopeSource } from "@/lib/reelforge/grading/scopes";
 import { SourceMenu } from "./SourceMenu";
 import { ANIMATIONS } from "@/lib/reelforge/caption-words";
@@ -195,6 +196,9 @@ function Preview() {
       v.preservesPitch = true;
       v.volume = audioGain(cl, v.currentTime);
       if (!v.paused) {
+        // Jump over stretches removed by Smart cut.
+        const cut = cutAt(cl, v.currentTime);
+        if (cut) v.currentTime = cut[1];
         if (v.currentTime >= cl.end - 0.02) { v.pause(); v.currentTime = cl.end; setRt({ playing: false }); }
         if (Math.abs(s.rt.time - v.currentTime) > 0.03) setRt({ time: v.currentTime });
       }
@@ -246,7 +250,7 @@ function Preview() {
           onChange={(e) => seek(Number(e.target.value))}
         />
         <span className="w-32 text-right text-xs tc text-muted-foreground">
-          {fmtTC(clip ? Math.max(0, time - clip.start) / speedOf(clip) : 0)} / {fmtTC(clip ? outputDuration(clip) : 0)}
+          {fmtTC(clip ? outputTime(clip, time) : 0)} / {fmtTC(clip ? outputDuration(clip) : 0)}
         </span>
         <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
           <input type="checkbox" checked={safe} onChange={(e) => setRt({ safeZone: e.target.checked })} />Safe
@@ -290,6 +294,7 @@ function ClipTab({ clip }: { clip: Clip }) {
         <NumField label="End (s)" value={clip.end} onCommit={(n) => { const [s, e] = clampRange(clip.start, n, d); updateClip(clip.id, { start: s, end: e }); seek(e); }} />
       </div>
       <SpeedControl clip={clip} />
+      <SmartCut key={clip.id} clip={clip} />
       <div className="text-xs tc text-muted-foreground">Source length {(clip.end - clip.start).toFixed(2)}s {err && <span className="text-destructive">· {err}</span>}</div>
       <div className="flex flex-wrap gap-1">
         <Button size="sm" variant="secondary" onClick={() => { const [s, e] = clampRange(time, clip.end, d); updateClip(clip.id, { start: s, end: e }); }}>Set in = playhead</Button>
