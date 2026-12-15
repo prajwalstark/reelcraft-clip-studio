@@ -37,7 +37,7 @@ import {
   withoutMaskKey,
   type GradeMask,
 } from "@/lib/reelforge/grading/mask";
-import { applyTrack } from "@/lib/reelforge/grading/track";
+import { applyTrack, type TrackFollow } from "@/lib/reelforge/grading/track";
 import { trackMask, type TrackResult } from "@/lib/reelforge/grading/track-run";
 import {
   maskEditTarget,
@@ -378,18 +378,10 @@ export function ColorGradePanel({ clip }: { clip: Clip }) {
         t: inside ? time : null,
         seek,
         range: [clip.start, clip.end],
-        track: ({ mask, from, dir, signal, onProgress }) => {
+        track: ({ dir, ...req }) => {
           const file = getState().rt.file;
           if (!file) return Promise.reject(new Error("Reload the source video to track."));
-          return trackMask({
-            file,
-            mask,
-            from,
-            to: dir > 0 ? clip.end : clip.start,
-            rate: 30,
-            signal,
-            onProgress,
-          });
+          return trackMask({ ...req, file, to: dir > 0 ? clip.end : clip.start, rate: 30 });
         },
       }}
       value={clip.colorGrade}
@@ -603,11 +595,14 @@ export interface MaskClock {
         mask: GradeMask;
         from: number;
         dir: -1 | 1;
+        follow: TrackFollow;
         signal: AbortSignal;
         onProgress: (fraction: number) => void;
       }) => Promise<TrackResult>)
     | undefined;
 }
+
+let lastFollow: TrackFollow = { scale: true, rotate: true };
 
 /** Mask (power window): limit the wheels and curves to an ellipse or rectangle of the picture. */
 function MaskControls({
@@ -653,6 +648,12 @@ function MaskControls({
   const latest = useRef({ mask, onChange });
   latest.current = { mask, onChange };
   useEffect(() => () => trackAbort.current?.abort(), []);
+  // What tracking follows besides position; remembered while the app is open.
+  const [follow, setFollowState] = useState<TrackFollow>(lastFollow);
+  const setFollow = (patch: Partial<TrackFollow>) => {
+    lastFollow = { ...follow, ...patch };
+    setFollowState(lastFollow);
+  };
   const track = async (dir: -1 | 1) => {
     if (!clock?.track || !mask || t === null) return;
     const ctrl = new AbortController();
@@ -663,6 +664,7 @@ function MaskControls({
         mask,
         from: t,
         dir,
+        follow,
         signal: ctrl.signal,
         onProgress: (progress) => setTracking({ dir, progress }),
       });
@@ -903,6 +905,27 @@ function MaskControls({
                       Follows the subject from the playhead and adds keys.
                     </span>
                   )}
+                  <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                    <span className="text-muted-foreground">Also follow</span>
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={follow.scale}
+                        disabled={!!tracking}
+                        onChange={(e) => setFollow({ scale: e.target.checked })}
+                      />
+                      Size
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={follow.rotate}
+                        disabled={!!tracking}
+                        onChange={(e) => setFollow({ rotate: e.target.checked })}
+                      />
+                      Rotation
+                    </label>
+                  </div>
                 </div>
               )}
               <p className="text-[10px] leading-relaxed text-muted-foreground">

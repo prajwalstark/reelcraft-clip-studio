@@ -31,6 +31,26 @@ function frame(sx: number, sy: number, subject = true): Gray {
     }
   return { w: W, h: H, data };
 }
+/**
+ * A frame whose subject (a textured 36×36 square) is centred at (sx, sy), `scale`× its size
+ * and turned `deg` degrees clockwise; the background stays still.
+ */
+function posed(sx: number, sy: number, scale: number, deg: number): Gray {
+  const a = (deg * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const data = new Float32Array(W * H);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      // Into the subject's own coordinates (undo the turn and the scale).
+      const u = ((x - sx) * c + (y - sy) * s) / scale;
+      const v = (-(x - sx) * s + (y - sy) * c) / scale;
+      const inside = Math.abs(u) < 18 && Math.abs(v) < 18;
+      data[y * W + x] = inside ? 60 + 0.8 * texture(u, v, 7) : texture(x, y, 1);
+    }
+  return { w: W, h: H, data };
+}
+
 /** The subject's path: right and down with a wobble, sub-pixel steps. */
 const path = (i: number) => ({ x: 50 + i * 1.7, y: 40 + i * 0.9 + 4 * Math.sin(i / 6) });
 
@@ -60,6 +80,56 @@ describe("mask tracking", () => {
     // The test subject's edges snap to whole pixels, so ±½–¾ px is the floor; no growth.
     expect(worst).toBeLessThan(0.75);
     expect(tr.points[60]!.t).toBeCloseTo(10 + 60 / 30, 9);
+  });
+
+  it("follows size and angle too when asked", () => {
+    // Over 60 frames: moves 45 px right, grows 30% and turns 24° clockwise.
+    const pose = (i: number) => ({
+      x: 70 + i * 0.75,
+      y: 60 + 3 * Math.sin(i / 9),
+      s: 1 + i * 0.005,
+      r: i * 0.4,
+    });
+    const p0 = pose(0);
+    const m = { ...DEFAULT_MASK, x: p0.x / W, y: p0.y / H, w: 46 / W, h: 46 / H, rotation: 5 };
+    const tr = startTracker(m, posed(p0.x, p0.y, 1, 0), 0, { scale: true, rotate: true });
+    for (let i = 1; i <= 60; i++) {
+      const p = pose(i);
+      expect(tr.push(posed(p.x, p.y, p.s, p.r), i / 30)).toBe(true);
+    }
+    let pos = 0;
+    let size = 0;
+    let turn = 0;
+    tr.points.forEach((pt, i) => {
+      const p = pose(i);
+      pos = Math.max(pos, Math.abs(pt.x * W - p.x), Math.abs(pt.y * H - p.y));
+      size = Math.max(size, Math.abs(pt.s! / p.s - 1));
+      turn = Math.max(turn, Math.abs(pt.r! - p.r));
+    });
+    // The mask covers background too; the hard-edged test subject leaves ±½ px of noise.
+    expect(pos).toBeLessThan(0.75);
+    expect(size).toBeLessThan(0.025);
+    expect(turn).toBeLessThan(0.75);
+    // Written as keys: the mask grows and turns from where it was placed.
+    const out = applyTrack(m, 0, tr.points);
+    const end = maskAt(out, 2);
+    expect(end.w / m.w).toBeCloseTo(1.3, 1);
+    expect(end.rotation).toBeCloseTo(5 + 24, 0);
+  });
+
+  it("doesn't invent size or angle changes for a subject that only moves", () => {
+    const p0 = path(0);
+    const tr = startTracker(mask(p0.x, p0.y), frame(p0.x, p0.y), 0, { scale: true, rotate: true });
+    for (let i = 1; i <= 60; i++) tr.push(frame(path(i).x, path(i).y), i / 30);
+    expect(tr.lost).toBeNull();
+    for (const pt of tr.points) {
+      expect(Math.abs(pt.s! - 1)).toBeLessThan(0.01);
+      expect(Math.abs(pt.r!)).toBeLessThan(0.5);
+    }
+    // Position-only tracking leaves size and angle out of the points.
+    const plain = startTracker(mask(p0.x, p0.y), frame(p0.x, p0.y), 0);
+    plain.push(frame(path(1).x, path(1).y), 1 / 30);
+    expect(plain.points[1]).not.toHaveProperty("s", expect.any(Number));
   });
 
   it("tracks backward just the same (it only sees an order)", () => {
@@ -100,6 +170,9 @@ describe("mask tracking", () => {
     // A 10%-wide mask wants a 560 px frame (capped at 400); a big mask needs a smaller one.
     expect(trackWidth({ ...DEFAULT_MASK, w: 0.1 }, 1920, 1080)).toBe(400);
     expect(trackWidth({ ...DEFAULT_MASK, w: 0.4 }, 1920, 1080)).toBe(140);
+    // Following size or angle needs more detail: twice the resolution.
+    expect(trackWidth({ ...DEFAULT_MASK, w: 0.4 }, 1920, 1080, true)).toBe(280);
+    expect(trackWidth({ ...DEFAULT_MASK, w: 0.1 }, 1920, 1080, true)).toBe(640);
     // A rotated mask's box grows to cover it.
     const b = maskBox({ ...DEFAULT_MASK, w: 0.2, h: 0.2, rotation: 45 }, 100, 100);
     expect(b.w).toBeCloseTo(20 * Math.SQRT2, 6);

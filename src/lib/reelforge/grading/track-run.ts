@@ -4,7 +4,15 @@
 import { ALL_FORMATS, BlobSource, CanvasSink, Input, type WrappedCanvas } from "mediabunny";
 import { bounded } from "@/lib/sequence/media";
 import { maskAt, type GradeMask } from "./mask";
-import { startTracker, toGray, trackWidth, type Gray, type TrackPoint } from "./track";
+import {
+  FOLLOW_POSITION,
+  startTracker,
+  toGray,
+  trackWidth,
+  type Gray,
+  type TrackFollow,
+  type TrackPoint,
+} from "./track";
 
 /** Most frames one tracking run will look at; long stretches are sampled more sparsely. */
 export const MAX_TRACK_FRAMES = 900;
@@ -18,6 +26,8 @@ export interface TrackRequest {
   to: number;
   /** Frames per second to sample at (the timeline's rate, or the source's). */
   rate: number;
+  /** Also follow the subject's size and/or angle (position is always followed). */
+  follow?: TrackFollow | undefined;
   signal: AbortSignal;
   onProgress?: ((fraction: number) => void) | undefined;
 }
@@ -41,7 +51,13 @@ export async function trackMask(req: TrackRequest): Promise<TrackResult> {
     if (!track || !(await bounded(track.canDecode(), signal)))
       throw new Error("This video can't be decoded in this browser.");
     const origin = await bounded(track.getFirstTimestamp(), signal);
-    const width = trackWidth(maskAt(req.mask, req.from), track.displayWidth, track.displayHeight);
+    const follow = req.follow ?? FOLLOW_POSITION;
+    const width = trackWidth(
+      maskAt(req.mask, req.from),
+      track.displayWidth,
+      track.displayHeight,
+      follow.scale || follow.rotate,
+    );
     const sink = new CanvasSink(track, { width, poolSize: 2 });
     const scratch = document.createElement("canvas");
     const ctx = scratch.getContext("2d", { willReadFrequently: true });
@@ -77,7 +93,7 @@ export async function trackMask(req: TrackRequest): Promise<TrackResult> {
       done++;
       req.onProgress?.(done / times.length);
       if (!tracker) {
-        tracker = startTracker(req.mask.keys ? maskAt(req.mask, req.from) : req.mask, g, t);
+        tracker = startTracker(maskAt(req.mask, req.from), g, t, follow);
         return true;
       }
       return tracker.push(g, t);

@@ -1406,23 +1406,20 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                               // Still images don't move; only video clips can be tracked.
                               track:
                                 assetOf(sequence, clip).kind === "video"
-                                  ? ({ mask, from, dir, signal, onProgress }) => {
+                                  ? ({ dir, ...req }) => {
                                       const file = files.get(clip.assetId);
                                       if (!file)
                                         return Promise.reject(
                                           new Error("Relink this clip's media to track."),
                                         );
                                       return trackMask({
+                                        ...req,
                                         file,
-                                        mask,
-                                        from,
                                         to:
                                           dir > 0
                                             ? clip.sourceIn + (clip.frames - 1) / sequence.fps
                                             : clip.sourceIn,
                                         rate: sequence.fps,
-                                        signal,
-                                        onProgress,
                                       });
                                     }
                                   : undefined,
