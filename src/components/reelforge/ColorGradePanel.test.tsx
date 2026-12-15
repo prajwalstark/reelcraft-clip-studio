@@ -164,12 +164,15 @@ it("animates the mask with keys at the playhead (source time)", () => {
 it("tracks the mask forward from the playhead and writes keys", async () => {
   setRt({ file: new File([], "s.mp4") });
   trackMask.mockReset();
-  // The subject drifts right across the clip; the tracker reports where it went.
-  trackMask.mockImplementation(async (req: { from: number; to: number }) => ({
+  // The subject drifts right across the clip, growing and turning; the tracker reports it.
+  type Req = { from: number; to: number; follow: { scale: boolean; rotate: boolean } };
+  trackMask.mockImplementation(async (req: Req) => ({
     points: Array.from({ length: 31 }, (_, i) => ({
       t: req.from + i / 10,
       x: 0.5 + i * 0.01,
       y: 0.45,
+      s: req.follow.scale ? 1 + i / 60 : undefined,
+      r: req.follow.rotate ? i / 3 : undefined,
     })),
     lost: null,
   }));
@@ -178,15 +181,23 @@ it("tracks the mask forward from the playhead and writes keys", async () => {
   fireEvent.change(screen.getByLabelText("Mask shape"), { target: { value: "ellipse" } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Track ▶" })));
   await waitFor(() => expect(clip()!.colorGrade!.mask!.keys).toBeDefined());
-  const req = trackMask.mock.calls[0]![0] as { from: number; to: number; rate: number };
+  const req = trackMask.mock.calls[0]![0] as Req & { rate: number };
   expect([req.from, req.to, req.rate]).toEqual([1, 5, 30]); // playhead → the clip's end
+  // Size and rotation are followed by default.
+  expect(req.follow).toEqual({ scale: true, rotate: true });
   const keys = clip()!.colorGrade!.mask!.keys!;
-  expect(keys[0]).toMatchObject({ t: 1, x: 0.5 });
-  expect(keys.at(-1)).toMatchObject({ t: 4, x: 0.8 });
+  expect(keys[0]).toMatchObject({ t: 1, x: 0.5, w: DEFAULT_MASK.w, rotation: 0 });
+  expect(keys.at(-1)).toMatchObject({ t: 4, x: 0.8, rotation: 10 });
+  expect(keys.at(-1)!.w).toBeCloseTo(DEFAULT_MASK.w * 1.5, 6);
   expect(keys.length).toBe(2); // a straight path needs only its ends
-  // Backward goes to the clip's start.
+  // Backward goes to the clip's start; following can be limited to position.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Size" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Rotation" }));
   act(() => seek(3));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Track ◀" })));
   await waitFor(() => expect(trackMask).toHaveBeenCalledTimes(2));
-  expect((trackMask.mock.calls[1]![0] as { to: number }).to).toBe(0);
+  const back = trackMask.mock.calls[1]![0] as Req;
+  expect([back.to, back.follow]).toEqual([0, { scale: false, rotate: false }]);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Size" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Rotation" }));
 });
