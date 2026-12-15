@@ -1,15 +1,21 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_FRAMING, newProject } from "@/lib/reelforge/core";
 import {
   activeClip,
   getState,
   importProjectJSON,
   seek,
+  setRt,
   undo,
   useStore,
 } from "@/lib/reelforge/store";
-import { ColorGradePanel } from "./ColorGradePanel";
+const trackMask = vi.fn();
+vi.mock("@/lib/reelforge/grading/track-run", async (orig) => ({
+  ...(await orig<typeof import("@/lib/reelforge/grading/track-run")>()),
+  trackMask: (...a: unknown[]) => trackMask(...a),
+}));
+const { ColorGradePanel } = await import("./ColorGradePanel");
 import { maskEditTarget, setMaskEditTarget } from "@/lib/reelforge/grading/mask-edit";
 import { DEFAULT_MASK } from "@/lib/reelforge/grading/mask";
 
@@ -153,4 +159,34 @@ it("animates the mask with keys at the playhead (source time)", () => {
   fireEvent.click(screen.getByRole("button", { name: "Stop animating" }));
   expect(mask().keys).toBeUndefined();
   expect(screen.getByText("Not animated")).toBeInTheDocument();
+});
+
+it("tracks the mask forward from the playhead and writes keys", async () => {
+  setRt({ file: new File([], "s.mp4") });
+  trackMask.mockReset();
+  // The subject drifts right across the clip; the tracker reports where it went.
+  trackMask.mockImplementation(async (req: { from: number; to: number }) => ({
+    points: Array.from({ length: 31 }, (_, i) => ({
+      t: req.from + i / 10,
+      x: 0.5 + i * 0.01,
+      y: 0.45,
+    })),
+    lost: null,
+  }));
+  render(<Panel />);
+  act(() => seek(1));
+  fireEvent.change(screen.getByLabelText("Mask shape"), { target: { value: "ellipse" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Track ▶" })));
+  await waitFor(() => expect(clip()!.colorGrade!.mask!.keys).toBeDefined());
+  const req = trackMask.mock.calls[0]![0] as { from: number; to: number; rate: number };
+  expect([req.from, req.to, req.rate]).toEqual([1, 5, 30]); // playhead → the clip's end
+  const keys = clip()!.colorGrade!.mask!.keys!;
+  expect(keys[0]).toMatchObject({ t: 1, x: 0.5 });
+  expect(keys.at(-1)).toMatchObject({ t: 4, x: 0.8 });
+  expect(keys.length).toBe(2); // a straight path needs only its ends
+  // Backward goes to the clip's start.
+  act(() => seek(3));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Track ◀" })));
+  await waitFor(() => expect(trackMask).toHaveBeenCalledTimes(2));
+  expect((trackMask.mock.calls[1]![0] as { to: number }).to).toBe(0);
 });

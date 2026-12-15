@@ -62,6 +62,7 @@ import { AutoCaptionPanel } from "./AutoCaptionPanel";
 import { SmartCutPanel } from "./SmartCutPanel";
 import { SequenceColourMatch } from "./SequenceColourMatch";
 import { setMaskEditTarget, useMaskEditTarget } from "@/lib/reelforge/grading/mask-edit";
+import { trackMask } from "@/lib/reelforge/grading/track-run";
 import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
 import { NotesPanel } from "./NotesPanel";
 import { BrandKitPanel } from "./BrandKitPanel";
@@ -1402,6 +1403,29 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                                 clip.sourceIn,
                                 clip.sourceIn + (clip.frames - 1) / sequence.fps,
                               ],
+                              // Still images don't move; only video clips can be tracked.
+                              track:
+                                assetOf(sequence, clip).kind === "video"
+                                  ? ({ mask, from, dir, signal, onProgress }) => {
+                                      const file = files.get(clip.assetId);
+                                      if (!file)
+                                        return Promise.reject(
+                                          new Error("Relink this clip's media to track."),
+                                        );
+                                      return trackMask({
+                                        file,
+                                        mask,
+                                        from,
+                                        to:
+                                          dir > 0
+                                            ? clip.sourceIn + (clip.frames - 1) / sequence.fps
+                                            : clip.sourceIn,
+                                        rate: sequence.fps,
+                                        signal,
+                                        onProgress,
+                                      });
+                                    }
+                                  : undefined,
                             }}
                             value={clip.colorGrade}
                             onChange={(colorGrade) =>

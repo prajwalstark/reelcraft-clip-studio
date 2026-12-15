@@ -23,7 +23,7 @@ import {
   type Wheel,
   type WheelKind,
 } from "@/lib/reelforge/grading/primaries";
-import { commit, seek, updateClip, useStore } from "@/lib/reelforge/store";
+import { commit, getState, seek, updateClip, useStore } from "@/lib/reelforge/store";
 import {
   DEFAULT_MASK,
   adjacentMaskKey,
@@ -37,6 +37,8 @@ import {
   withoutMaskKey,
   type GradeMask,
 } from "@/lib/reelforge/grading/mask";
+import { applyTrack } from "@/lib/reelforge/grading/track";
+import { trackMask, type TrackResult } from "@/lib/reelforge/grading/track-run";
 import {
   maskEditTarget,
   setMaskEditTarget,
@@ -372,7 +374,24 @@ export function ColorGradePanel({ clip }: { clip: Clip }) {
   const inside = time >= clip.start - 1e-3 && time <= clip.end + 1e-3;
   return (
     <GradeControls
-      maskClock={{ t: inside ? time : null, seek, range: [clip.start, clip.end] }}
+      maskClock={{
+        t: inside ? time : null,
+        seek,
+        range: [clip.start, clip.end],
+        track: ({ mask, from, dir, signal, onProgress }) => {
+          const file = getState().rt.file;
+          if (!file) return Promise.reject(new Error("Reload the source video to track."));
+          return trackMask({
+            file,
+            mask,
+            from,
+            to: dir > 0 ? clip.end : clip.start,
+            rate: 30,
+            signal,
+            onProgress,
+          });
+        },
+      }}
       value={clip.colorGrade}
       onChange={(colorGrade) => updateClip(clip.id, { colorGrade }, `cgrade-${clip.id}`)}
       maskTarget={clip.id}
@@ -575,6 +594,19 @@ export interface MaskClock {
   seek: (t: number) => void;
   /** The clip's source range, for key navigation. */
   range: [number, number];
+  /**
+   * Follow the picture under the mask from the playhead to the clip's start (-1) or end (1);
+   * omitted when the clip can't be tracked (a still image).
+   */
+  track?:
+    | ((req: {
+        mask: GradeMask;
+        from: number;
+        dir: -1 | 1;
+        signal: AbortSignal;
+        onProgress: (fraction: number) => void;
+      }) => Promise<TrackResult>)
+    | undefined;
 }
 
 /** Mask (power window): limit the wheels and curves to an ellipse or rectangle of the picture. */
@@ -615,6 +647,46 @@ function MaskControls({
   const next = mask && t !== null ? adjacentMaskKey(mask, t, 1, lo, hi) : undefined;
   const keyCount = mask?.keys?.length ?? 0;
   const navBtn = "h-7 px-2 text-[11px]";
+  // Tracking: runs for a few seconds; the latest mask/onChange are applied when it ends.
+  const [tracking, setTracking] = useState<{ dir: -1 | 1; progress: number } | null>(null);
+  const trackAbort = useRef<AbortController | null>(null);
+  const latest = useRef({ mask, onChange });
+  latest.current = { mask, onChange };
+  useEffect(() => () => trackAbort.current?.abort(), []);
+  const track = async (dir: -1 | 1) => {
+    if (!clock?.track || !mask || t === null) return;
+    const ctrl = new AbortController();
+    trackAbort.current = ctrl;
+    setTracking({ dir, progress: 0 });
+    try {
+      const res = await clock.track({
+        mask,
+        from: t,
+        dir,
+        signal: ctrl.signal,
+        onProgress: (progress) => setTracking({ dir, progress }),
+      });
+      const now = latest.current;
+      if (!now.mask) return;
+      const next = applyTrack(now.mask, t, res.points);
+      now.onChange(next);
+      const span = res.points.length > 1 ? Math.abs(res.points.at(-1)!.t - t) : 0;
+      const added = (next.keys?.length ?? 0) - (now.mask.keys?.length ?? 0);
+      const msg = `Tracked ${span.toFixed(1)} s ${dir > 0 ? "forward" : "backward"}${added > 0 ? ` (${added} key${added === 1 ? "" : "s"} added)` : ""}.`;
+      if (res.lost !== null)
+        toast.warning(
+          `${msg} Lost the subject at ${res.lost.toFixed(2)} s of the source; adjust the mask there and track again.`,
+        );
+      else toast.success(msg);
+    } catch (e) {
+      if (!ctrl.signal.aborted) toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (trackAbort.current === ctrl) {
+        trackAbort.current = null;
+        setTracking(null);
+      }
+    }
+  };
   return (
     <div className="space-y-2" role="group" aria-label="Mask">
       <div className="flex items-center justify-between gap-2">
@@ -644,6 +716,7 @@ function MaskControls({
           <div className="grid grid-cols-2 gap-x-3 gap-y-2">
             <Slider
               label="Mask X"
+              step={0.001}
               value={shown.x}
               min={-0.5}
               max={1.5}
@@ -654,6 +727,7 @@ function MaskControls({
             />
             <Slider
               label="Mask Y"
+              step={0.001}
               value={shown.y}
               min={-0.5}
               max={1.5}
@@ -664,6 +738,7 @@ function MaskControls({
             />
             <Slider
               label="Mask width"
+              step={0.001}
               value={shown.w}
               min={0.02}
               max={2}
@@ -674,6 +749,7 @@ function MaskControls({
             />
             <Slider
               label="Mask height"
+              step={0.001}
               value={shown.h}
               min={0.02}
               max={2}
@@ -783,6 +859,52 @@ function MaskControls({
                   </Button>
                 )}
               </div>
+              {clock.track && (
+                <div
+                  className="flex flex-wrap items-center gap-1"
+                  role="group"
+                  aria-label="Mask tracking"
+                >
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className={navBtn}
+                    disabled={t === null || !!tracking}
+                    onClick={() => void track(-1)}
+                  >
+                    Track ◀
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className={navBtn}
+                    disabled={t === null || !!tracking}
+                    onClick={() => void track(1)}
+                  >
+                    Track ▶
+                  </Button>
+                  {tracking ? (
+                    <>
+                      <span className="text-[11px] tc text-muted-foreground" role="status">
+                        Tracking {tracking.dir > 0 ? "forward" : "backward"}…{" "}
+                        {Math.round(tracking.progress * 100)}%
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="ml-auto h-7 px-2 text-[11px]"
+                        onClick={() => trackAbort.current?.abort()}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  ) : (
+                    <span className="text-[10px] text-muted-foreground">
+                      Follows the subject from the playhead and adds keys.
+                    </span>
+                  )}
+                </div>
+              )}
               <p className="text-[10px] leading-relaxed text-muted-foreground">
                 {locked
                   ? "Move the playhead over this clip to edit its animated mask."
