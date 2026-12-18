@@ -133,6 +133,7 @@ describe("pasteAttributes", () => {
       "volume",
       "grade",
       "look",
+      "effects",
       "blend",
       "key",
     ]);
@@ -170,6 +171,7 @@ describe("pasteAttributes", () => {
       "crop",
       "opacity",
       "fades",
+      "effects",
       "blend",
       "titleStyle",
       "titleAnim",

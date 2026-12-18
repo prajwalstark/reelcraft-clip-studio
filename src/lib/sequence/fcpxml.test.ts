@@ -139,6 +139,8 @@ describe("sequenceToFcpXml", () => {
     expect(sequenceToFcpXml(s).notes.join(" ")).toMatch(
       /1 clip with blend modes or green\/blue screen keys/,
     );
+    s = patchItem(s, s.items[0]!.id, { vignette: 0.5 });
+    expect(sequenceToFcpXml(s).notes.join(" ")).toMatch(/1 clip with blur, sharpen or vignette/);
   });
 
   it("puts overlapping clips on extra tracks and carries opacity, volume and mutes", () => {

@@ -1376,6 +1376,41 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                     Crop for edge handles.
                   </p>
                   <CompositingControls clip={clip} commit={commit} />
+                  <div className="seq-effects" role="group" aria-label="Effects">
+                    <span className="seq-transition-title">Effects</span>
+                    <Keyed
+                      label="Blur (%)"
+                      prop="blur"
+                      clip={clip}
+                      frame={frame}
+                      min={0}
+                      max={100}
+                      onPatch={patch}
+                      onSeek={seek}
+                    />
+                    <div className="seq-field-pair">
+                      <Keyed
+                        label="Sharpen (%)"
+                        prop="sharpen"
+                        clip={clip}
+                        frame={frame}
+                        min={0}
+                        max={100}
+                        onPatch={patch}
+                        onSeek={seek}
+                      />
+                      <Keyed
+                        label="Vignette (%)"
+                        prop="vignette"
+                        clip={clip}
+                        frame={frame}
+                        min={0}
+                        max={100}
+                        onPatch={patch}
+                        onSeek={seek}
+                      />
+                    </div>
+                  </div>
                   {!clip.title && (
                     <>
                       <label className="seq-field">

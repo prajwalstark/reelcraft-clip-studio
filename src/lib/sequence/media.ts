@@ -2,6 +2,7 @@ import { FrameEnhancer, enhancementActive } from "./enhancer";
 import { lookRenderer } from "@/lib/reelforge/grading/gpu";
 import { assertGradeRenderable, gradeJobFor } from "@/lib/reelforge/grading/job";
 import { compositeOp, keyPixels } from "./compositing";
+import { BLUR_SIGMA, blurPixels, sharpenPixels, vignetteStops } from "./effects";
 import {
   ALL_FORMATS,
   Input,
@@ -213,6 +214,27 @@ export function lookAt(s: Sequence, c: Item, frame: number, w: number, h: number
     );
   return null;
 }
+let filterBlur: boolean | undefined;
+/** Does this browser's 2D canvas apply `filter: blur()`? (Safari's doesn't.) Checked once. */
+function canvasBlur() {
+  if (filterBlur !== undefined) return filterBlur;
+  try {
+    const a = document.createElement("canvas"),
+      b = document.createElement("canvas");
+    a.width = a.height = b.width = b.height = 3;
+    const actx = a.getContext("2d"),
+      bctx = b.getContext("2d", { willReadFrequently: true });
+    if (!actx || !bctx || typeof bctx.filter !== "string") return (filterBlur = false);
+    actx.fillStyle = "#fff";
+    actx.fillRect(1, 1, 1, 1);
+    bctx.filter = "blur(1px)";
+    bctx.drawImage(a, 0, 0);
+    filterBlur = bctx.getImageData(0, 0, 1, 1).data[3]! > 0;
+  } catch {
+    filterBlur = false;
+  }
+  return filterBlur;
+}
 export class MediaSession {
   private inputs = new Map<string, Input>();
   private pictures = new Map<string, ImageBitmap>();
@@ -222,7 +244,9 @@ export class MediaSession {
   private enhancer: FrameEnhancer | undefined;
   /** Scratch layer for grading one clip before compositing it. */
   private layer: HTMLCanvasElement | undefined;
-  /** Scratch layer for keying (and then grading) one clip. */
+  /** Scratch canvas for blurring a layer (padded copy, or a smaller copy on the CPU). */
+  private blurScratch: HTMLCanvasElement | undefined;
+  /** Scratch layer for keying, blurring or sharpening (and grading) one clip. */
   private keyLayer: HTMLCanvasElement | undefined;
   /** Scratch layer for tinting one clip during a dip transition. */
   private tintLayer: HTMLCanvasElement | undefined;
@@ -359,23 +383,28 @@ export class MediaSession {
       const renderer = job ? lookRenderer() : null;
       let picture: CanvasImageSource = image;
       const key = c.title ? undefined : c.key;
-      if ((job && renderer) || key) {
-        // Key and grade this clip alone on its own layer (the cropped picture, at about its drawn
-        // size), then composite it, so neither touches lower tracks showing through. A key is
-        // pulled on the CPU, so its layer is at most the frame's size.
-        const cap = (key ? 1 : 2) * Math.max(canvas.width, canvas.height);
+      const blur = propAt(c, "blur", frame),
+        sharpen = propAt(c, "sharpen", frame),
+        vignette = propAt(c, "vignette", frame);
+      // Pixel work done on the CPU (key, blur, sharpen) reads the layer back.
+      const cpu = !!key || sharpen > 0 || (blur > 0 && !canvasBlur());
+      if ((job && renderer) || cpu || blur > 0 || vignette > 0) {
+        // Key, grade and add effects to this clip alone on its own layer (the cropped picture,
+        // at about its drawn size), then composite it, so none of it touches lower tracks showing
+        // through. CPU work keeps the layer at most the frame's size.
+        const cap = (cpu ? 1 : 2) * Math.max(canvas.width, canvas.height);
         const k = Math.min(1, cap / Math.max(v.w, v.h));
         const lw = Math.max(1, Math.round(v.w * k)),
           lh = Math.max(1, Math.round(v.h * k));
-        // A keyed layer is read back every frame, so it gets its own CPU-friendly canvas.
-        const layer = key
+        // A layer that's read back every frame gets its own CPU-friendly canvas.
+        const layer = cpu
           ? (this.keyLayer ??= document.createElement("canvas"))
           : (this.layer ??= document.createElement("canvas"));
         if (layer.width !== lw || layer.height !== lh) {
           layer.width = lw;
           layer.height = lh;
         }
-        const lctx = layer.getContext("2d", { willReadFrequently: !!key })!;
+        const lctx = layer.getContext("2d", { willReadFrequently: cpu })!;
         lctx.globalAlpha = 1;
         lctx.imageSmoothingEnabled = true;
         lctx.imageSmoothingQuality = "high";
@@ -397,6 +426,26 @@ export class MediaSession {
             w: lw / fw,
             h: lh / fh,
           });
+        // Blur is sized by the frame (a share of its height), whatever the clip's scale.
+        if (blur > 0) this.blurLayer(lctx, blur * BLUR_SIGMA * canvas.height * k);
+        if (sharpen > 0) {
+          const pixels = lctx.getImageData(0, 0, lw, lh);
+          sharpenPixels(pixels.data, lw, lh, sharpen);
+          lctx.putImageData(pixels, 0, 0);
+        }
+        if (vignette > 0) {
+          // Darken towards the picture's corners; transparent parts stay transparent.
+          lctx.save();
+          lctx.globalCompositeOperation = "source-atop";
+          lctx.translate(lw / 2, lh / 2);
+          lctx.scale(lw / 2, lh / 2);
+          const g = lctx.createRadialGradient(0, 0, 0, 0, 0, Math.SQRT2);
+          for (const [at, dark] of vignetteStops())
+            g.addColorStop(at, `rgba(0,0,0,${(dark * vignette).toFixed(4)})`);
+          lctx.fillStyle = g;
+          lctx.fillRect(-1, -1, 2, 2);
+          lctx.restore();
+        }
         picture = layer;
         Object.assign(src, { x: 0, y: 0, w: lw, h: lh });
       }
@@ -452,6 +501,73 @@ export class MediaSession {
       this.enhancer ??= new FrameEnhancer();
       this.enhancer.apply(canvas, s.enhancement!);
     }
+  }
+  /**
+   * Gaussian blur of a layer in place, `sigma` in layer pixels; the picture's edges repeat
+   * rather than fade. Uses the browser's canvas blur filter where it has one (GPU, Chrome,
+   * Edge and Firefox), else blurs a smaller copy on the CPU and scales it back up, which looks
+   * the same for anything but the slightest blur and costs far less.
+   */
+  private blurLayer(lctx: CanvasRenderingContext2D, sigma: number) {
+    const { width: lw, height: lh } = lctx.canvas;
+    const scratch = (this.blurScratch ??= document.createElement("canvas"));
+    if (canvasBlur()) {
+      // Pad with the edge pixels stretched outwards, blur the padded copy back into the layer.
+      const p = Math.ceil(3 * sigma) + 1;
+      const pw = lw + 2 * p,
+        ph = lh + 2 * p;
+      if (scratch.width !== pw || scratch.height !== ph)
+        Object.assign(scratch, { width: pw, height: ph });
+      const pctx = scratch.getContext("2d")!;
+      pctx.imageSmoothingEnabled = false;
+      pctx.clearRect(0, 0, pw, ph);
+      const c = lctx.canvas;
+      pctx.drawImage(c, p, p);
+      // Sides, then corners: each repeats the outermost row or column of pixels.
+      pctx.drawImage(c, 0, 0, 1, lh, 0, p, p, lh);
+      pctx.drawImage(c, lw - 1, 0, 1, lh, p + lw, p, p, lh);
+      pctx.drawImage(c, 0, 0, lw, 1, p, 0, lw, p);
+      pctx.drawImage(c, 0, lh - 1, lw, 1, p, p + lh, lw, p);
+      pctx.drawImage(c, 0, 0, 1, 1, 0, 0, p, p);
+      pctx.drawImage(c, lw - 1, 0, 1, 1, p + lw, 0, p, p);
+      pctx.drawImage(c, 0, lh - 1, 1, 1, 0, p + lh, p, p);
+      pctx.drawImage(c, lw - 1, lh - 1, 1, 1, p + lw, p + lh, p, p);
+      lctx.save();
+      lctx.globalAlpha = 1;
+      lctx.globalCompositeOperation = "source-over";
+      lctx.clearRect(0, 0, lw, lh);
+      lctx.filter = `blur(${sigma.toFixed(3)}px)`;
+      lctx.drawImage(scratch, -p, -p);
+      lctx.restore();
+      return;
+    }
+    const s = Math.min(1, 2 / sigma);
+    if (s === 1) {
+      const pixels = lctx.getImageData(0, 0, lw, lh);
+      blurPixels(pixels.data, lw, lh, sigma);
+      lctx.putImageData(pixels, 0, 0);
+      return;
+    }
+    const sw = Math.max(1, Math.round(lw * s)),
+      sh = Math.max(1, Math.round(lh * s));
+    if (scratch.width !== sw || scratch.height !== sh)
+      Object.assign(scratch, { width: sw, height: sh });
+    const sctx = scratch.getContext("2d", { willReadFrequently: true })!;
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = "high";
+    sctx.clearRect(0, 0, sw, sh);
+    sctx.drawImage(lctx.canvas, 0, 0, sw, sh);
+    const pixels = sctx.getImageData(0, 0, sw, sh);
+    blurPixels(pixels.data, sw, sh, (sigma * sw) / lw);
+    sctx.putImageData(pixels, 0, 0);
+    lctx.save();
+    lctx.globalAlpha = 1;
+    lctx.globalCompositeOperation = "source-over";
+    lctx.imageSmoothingEnabled = true;
+    lctx.imageSmoothingQuality = "high";
+    lctx.clearRect(0, 0, lw, lh);
+    lctx.drawImage(scratch, 0, 0, sw, sh, 0, 0, lw, lh);
+    lctx.restore();
   }
   /** After a clip's last frame in a sequential (export) pass, release its decoder. */
   private async finishClip(c: Item, frame: number, sequential: boolean) {

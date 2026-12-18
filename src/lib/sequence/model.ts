@@ -6,6 +6,7 @@ import { DEFAULT_TITLE, type Title, readTitle, titleLayout, titleName } from "./
 import { type Note, mapNotes, readNotes } from "./notes";
 import { type Edge, type TransitionKind, readTransitionStyle } from "./transitions";
 import { type BlendMode, type ChromaKey, readBlend, readKey } from "./compositing";
+import { EFFECTS } from "./effects";
 import {
   MAX_CROP,
   type Keyframes,
@@ -70,6 +71,10 @@ export interface Item {
   title?: Title | undefined;
   /** Keyframed position, scale, rotation, crop, opacity and volume (offsets from `start`). */
   keys?: Keyframes | undefined;
+  /** Picture effects, 0…1 (absent = 0); keyframeable. See effects.ts. */
+  blur?: number | undefined;
+  sharpen?: number | undefined;
+  vignette?: number | undefined;
   /** How the clip combines with the tracks under it. Absent = Normal. */
   blend?: BlendMode | undefined;
   /** Chroma key (green / blue screen): this colour becomes transparent. */
@@ -310,6 +315,13 @@ export function patchItem(s: Sequence, itemId: string, patch: Partial<Item>): Se
       const give = a in patch ? a : b;
       c[give] = Math.max(0, (c[give] ?? 0) - over);
     }
+  }
+  for (const f of EFFECTS) {
+    const v = c[f];
+    if (v === undefined) continue;
+    if (!Number.isFinite(v)) throw new Error("Enter finite numbers.");
+    c[f] = Math.min(1, Math.max(0, v));
+    if (!c[f]) delete c[f];
   }
   for (const f of EXTRA_TRANSFORM) if (!c[f]) delete c[f];
   c.keys = normalizeKeys(c.keys);
@@ -725,6 +737,9 @@ export function parseSequence(value: unknown): Sequence {
           !Number.isFinite(v) || (f === "rotation" ? Math.abs(v) > 360 : v < 0 || v > MAX_CROP)
         );
       }) ||
+      EFFECTS.some(
+        (f) => c[f] !== undefined && !(Number.isFinite(c[f]) && c[f]! >= 0 && c[f]! <= 1),
+      ) ||
       (c.cropLeft ?? 0) + (c.cropRight ?? 0) > MAX_CROP + 1e-9 ||
       (c.cropTop ?? 0) + (c.cropBottom ?? 0) > MAX_CROP + 1e-9 ||
       (!still(a) && c.sourceIn + c.frames / s.fps > a.duration + 0.001)
