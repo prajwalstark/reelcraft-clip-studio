@@ -1,6 +1,6 @@
 // Keyframe animation for Sequence Studio clips.
 //
-// A clip can animate position, scale, rotation, crop, opacity and volume. Keyframes are stored per property,
+// A clip can animate position, scale, rotation, crop, opacity, volume, blur, sharpen and vignette. Keyframes are stored per property,
 // at frame offsets from the clip's start, so moving a clip moves its animation with it.
 // A key's `ease` shapes the segment that leaves it (up to the next key), like the outgoing
 // interpolation in Premiere/Resolve. Before the first key the property holds the first key's
@@ -18,6 +18,9 @@ export const ANIMATABLE = [
   "cropBottom",
   "opacity",
   "volume",
+  "blur",
+  "sharpen",
+  "vignette",
 ] as const;
 export type Prop = (typeof ANIMATABLE)[number];
 export type Ease = "linear" | "smooth" | "hold";
@@ -50,6 +53,10 @@ export const RANGE: Record<Prop, readonly [number, number]> = {
   cropBottom: [0, MAX_CROP],
   opacity: [0, 1],
   volume: [0, 1],
+  /** Picture effects, 0…1 (see effects.ts). */
+  blur: [0, 1],
+  sharpen: [0, 1],
+  vignette: [0, 1],
 };
 /** Keys per property; generous for hand-made animation, bounded for stored projects. */
 export const MAX_KEYS = 200;
@@ -70,6 +77,9 @@ interface Animated {
   cropRight?: number | undefined;
   cropTop?: number | undefined;
   cropBottom?: number | undefined;
+  blur?: number | undefined;
+  sharpen?: number | undefined;
+  vignette?: number | undefined;
   keys?: Keyframes | undefined;
 }
 /** The clip's static (unkeyed) value of a property. */

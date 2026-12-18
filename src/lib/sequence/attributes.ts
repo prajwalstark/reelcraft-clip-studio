@@ -13,6 +13,7 @@ export type AttrGroup =
   | "volume"
   | "grade"
   | "look"
+  | "effects"
   | "blend"
   | "key"
   | "titleStyle"
@@ -80,6 +81,13 @@ export const GROUPS: {
     hint: "",
     props: [],
     fits: (c) => visual(c) && media(c),
+  },
+  {
+    id: "effects",
+    label: "Blur, sharpen & vignette",
+    hint: "with keyframes",
+    props: ["blur", "sharpen", "vignette"],
+    fits: visual,
   },
   { id: "blend", label: "Blend mode", hint: "", props: [], fits: visual },
   {

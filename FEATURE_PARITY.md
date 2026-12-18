@@ -246,7 +246,7 @@ Verified in Chromium with two renders of one test pattern — one dim and cool, 
 - **Premiere Pro:** File › Import, choose the `.xml`. **DaVinci Resolve:** File › Import › Timeline, choose the `.xml`.
 - **Relinking:** the browser never sees folders, so each clip points at its file *name*. Keep the `.xml` with your media; when the editor shows the media as offline, use Premiere's *Link Media* (or Resolve's *Relink*) and point it at that folder — files are matched by name.
 - **What comes across:** every clip with its exact source in/out points on its track (V1–V3, A1–A3); still images; each video clip's sound, linked to its picture; crossfades as a centred Cross Dissolve (and a Cross Fade on the sound), dips to black or white as Dip to Color Dissolve, and other transition styles as Cross Dissolves (listed after export); clip volume (as Audio Levels) and opacity; muted/hidden and locked tracks; the frame rate and frame size of the chosen export resolution. Clips that overlap on one track are placed on an extra track, because the format can't overlap clips. Titles become sequence markers carrying their text, over the time they were on screen. Timeline notes become point markers.
-- **What doesn't (yet), and the export says how many clips are affected:** position, scale and rotation; crop; keyframes (a keyframed value exports as its value at the clip's start); colour grades and looks (apply the same LUT there); fades in/out; blend modes and green/blue screen keys; title styling.
+- **What doesn't (yet), and the export says how many clips are affected:** position, scale and rotation; crop; keyframes (a keyframed value exports as its value at the clip's start); colour grades and looks (apply the same LUT there); fades in/out; blend modes and green/blue screen keys; blur, sharpen and vignette; title styling.
 
 Verified by reading the exported XML back with OpenTimelineIO's Final Cut Pro 7 importer: a project with a 15-frame crossfade, a gap, overlapping overlays, a still image, a muted music bed, a quieter clip and a title came back with every clip, gap and transition at the right timeline frames and source frames (the dissolve centred on the cut with both clips' handles), the files referenced once with escaped names, and the title as a marker. In Chromium, the button downloaded `<project>.xml` and the same read-back matched the timeline. Unit tests check the structure: the transition pattern (`-1` on the joined edges), lanes for overlaps, links between picture and sound, filters, mutes, markers and escaping. Not yet tried in Premiere Pro or Resolve themselves.
 
@@ -270,7 +270,7 @@ Verified in Chromium with the real Accurate model on a generated 24.8 s talking 
 
 In Sequence Studio, **Copy attributes** (top of the clip inspector, or **Ctrl/⌘+C** with the timeline or monitor focused) copies the selected clip's settings. Select the clips to change — click one, **Ctrl/⌘/Shift-click** to add more (dashed outline) — and choose **Paste attributes…** (or **Ctrl/⌘+Alt+V**):
 
-- **Settings:** Position, scale & rotation · Crop · Opacity · Fit · Fade in & out · Volume · Colour wheels & curves · Look · Blend mode · Green / blue screen key · Title style (font, size, colours, outline, box — never the words) · Title animation. Keyframes come with their properties and replace the target's keyframes for those properties (a property that isn't animated on the copied clip becomes static). Your ticks are remembered.
+- **Settings:** Position, scale & rotation · Crop · Opacity · Fit · Fade in & out · Volume · Colour wheels & curves · Look · Blur, sharpen & vignette · Blend mode · Green / blue screen key · Title style (font, size, colours, outline, box — never the words) · Title animation. Keyframes come with their properties and replace the target's keyframes for those properties (a property that isn't animated on the copied clip becomes static). Your ticks are remembered.
 - **Paste to:** the selected clips, every other clip on the copied clip's track, or every video-track clip.
 - **Stretch keyframes to each clip's length** maps the copied clip's animation onto each target's duration; otherwise keyframes keep their frame timing. If the frame rate changed since copying, keyframes and fades are re-timed.
 - Each clip takes only what suits it (an audio clip takes fades and volume, a title takes title style but not a grade); clips on locked tracks and the copied clip itself are skipped, and a message says how many were pasted and skipped. The whole paste is one undo step. The copy is a snapshot, so it still works after the original is edited or deleted. Ctrl/⌘+C inside a text field (or with text selected) is ordinary copy.
@@ -349,9 +349,29 @@ Select a clip in Sequence Studio; **Blend mode** and **Green / blue screen key**
 
 Verified in Chromium with a red background on V1 and, on V2, a green-screen clip holding a skin-tone box and a pale-green band. With the default key the screen area showed the red background (236, 58, 40) while the box kept its colour exactly (234, 183, 149). The pale-green band (147, 192, 149) stayed opaque and lost its green cast with spill: 162, 183, 155 at 50 % and 177, 174, 162 at 100 %, at the same brightness. A blue key left the green screen in place. Over the red background, Multiply, Screen, Add, Difference, Darken and Lighten each measured what the formula predicts (Multiply 0, 35, 11; Screen 236, 176, 95; Add 236, 211, 105; Difference 236, 95, 25). 720p exports matched the monitor within 3 levels, for both the keyed and the Difference composite. Unit tests cover the matte, soft edge, similarity, spill, blue screens, existing transparency, validation, project round trips, pasting and the XML note.
 
+## Blur, sharpen and vignette
+
+Select a clip in Sequence Studio and use **Effects** in the inspector, under the blend mode. All three work on video, images and titles, go from 0 to 100 %, and can be keyframed like opacity (◆, ◀ / ▶, easing), for a focus pull or a vignette that closes in.
+
+- **Blur:** a Gaussian blur, sized by the frame (at 100 %, a sigma of 2 % of the frame height), so it looks the same in the preview and at any export resolution, whatever the clip's scale. The picture's edges repeat outwards instead of fading to black, and titles blur without dark fringes.
+- **Sharpen:** an unsharp mask at pixel scale. It lifts contrast across edges and leaves flat areas alone. At 100 % it adds 1.5× the fine detail back.
+- **Vignette:** darkens the clip's picture towards its corners. It's clear inside an ellipse fitted to the picture and reaches black in the corners at 100 %. Transparent parts of titles and keyed clips stay transparent.
+- **Order:** each clip is keyed, graded, blurred, sharpened and vignetted on its own layer before its blend mode, opacity and transition, so effects never touch the tracks below. Preview and export share the compositor.
+- **Speed:** in Chrome, Edge and Firefox the blur runs on the GPU. Elsewhere, such as Safari, it runs on the CPU on a smaller copy of the picture and is scaled back up, which looks the same. Sharpen runs on the CPU, about 45 ms per 1080p frame.
+- **Saving, pasting and XML:** effects are saved and validated with the project, and **Split** keeps their keyframes. **Paste attributes** has a **Blur, sharpen & vignette** group. In Premiere/Resolve XML they don't carry over, and the export lists the clips that have them.
+
+Verified in Chromium on a clip whose left half is white and right half grey (128), with a 720p preview:
+- **Blur 100 %:** 26 px either side of the edge measured 251 and 132, against 250.5 and 132.9 for an exact Gaussian. The corners stayed 255 and 128, so the edges didn't fade.
+- **Sharpen 100 %:** the first grey pixel dipped to 80. **Vignette 100 %:** the corners went black, the middle of each side to 120 and the centre stayed 255.
+- **Keyframes:** a blur keyed from 100 % at frame 0 to 0 % at frame 60 measured the same as 50 % at frame 30.
+- **CPU path:** with the canvas blur filter switched off (as in Safari), every measurement matched the GPU path within 3 levels.
+- **Export:** a 720p export matched the preview within 1 level at frames 0 and 30.
+
+Unit tests cover the box-blur approximation, edge handling, transparency, sharpening, the vignette shape, clamping, saving, keyframes across a split, pasting and the XML note.
+
 ## Keyframes in Sequence Studio
 
-Select a clip and use the keyframe row under **Position X**, **Position Y**, **Scale**, **Rotation**, the four **Crop** edges, **Opacity** or **Volume** in the inspector:
+Select a clip and use the keyframe row under **Position X**, **Position Y**, **Scale**, **Rotation**, the four **Crop** edges, **Opacity**, **Volume**, **Blur**, **Sharpen** or **Vignette** in the inspector:
 
 - **◆** adds a keyframe at the playhead with the current value (lit when the playhead sits on one; click again to remove it). Once a property has keyframes its field is outlined and shows the animated value at the playhead; typing a new value adds or updates the keyframe there.
 - **◀ / ▶** jump the playhead to the previous/next keyframe of that property. **✕** stops animating it and keeps the value at the playhead.

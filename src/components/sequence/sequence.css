@@ -1312,6 +1312,12 @@
   font-size: 12px;
   font-weight: 600;
 }
+.seq-effects {
+  display: grid;
+  border-top: 1px solid #ffffff14;
+  padding-top: 8px;
+  margin-top: 4px;
+}
 .seq-compositing {
   border-top: 1px solid #ffffff14;
   margin-top: 4px;
