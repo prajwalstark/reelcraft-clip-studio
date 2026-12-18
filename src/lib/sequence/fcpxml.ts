@@ -14,6 +14,7 @@ import {
   end,
   transitionFrames,
 } from "./model";
+import type { TransitionKind } from "./transitions";
 import { propAt } from "./keyframes";
 
 const esc = (v: string | number) =>
@@ -75,7 +76,7 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
   const { width, height } = dimensions(s, res);
   const total = Math.max(0, ...s.items.map(end));
   const notes: string[] = [];
-  const counts = { motion: 0, crop: 0, keys: 0, grade: 0, fades: 0, titles: 0 };
+  const counts = { motion: 0, crop: 0, keys: 0, grade: 0, fades: 0, titles: 0, styled: 0 };
 
   // One <file> per source; later references use its id alone.
   const fileIds = new Map<string, string>();
@@ -122,11 +123,23 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
     `<filter><effect>${tag("name", name)}${tag("effectid", effectid)}${tag("effectcategory", type === "audio" ? "audiolevels" : "motion")}${tag("effecttype", type === "audio" ? "audiolevels" : "motion")}${tag("mediatype", type)}` +
     `<parameter>${tag("parameterid", param)}${tag("name", name === "Audio Levels" ? "Level" : name)}${tag("valuemin", 0)}${tag("valuemax", max)}${tag("value", +value.toFixed(4))}</parameter></effect></filter>`;
 
-  const transition = (start: number, stop: number, type: "video" | "audio") =>
+  // Dips go across as FCP 7's Dip to Color Dissolve; wipes, pushes, slides, irises and
+  // zooms have no portable equivalent, so they arrive as cross dissolves (and are reported).
+  const dip = (color: number) =>
+    `<effect>${tag("name", "Dip to Color Dissolve")}${tag("effectid", "Dip to Color Dissolve")}${tag("effectcategory", "Dissolve")}${tag("effecttype", "transition")}${tag("mediatype", "video")}` +
+    `<parameter>${tag("parameterid", "color")}${tag("name", "Color")}<value>${tag("alpha", 255)}${tag("red", color)}${tag("green", color)}${tag("blue", color)}</value></parameter></effect>`;
+  const transition = (
+    start: number,
+    stop: number,
+    type: "video" | "audio",
+    kind: TransitionKind | undefined,
+  ) =>
     `<transitionitem>${rate}${tag("start", start)}${tag("end", stop)}${tag("alignment", "center")}` +
-    (type === "video"
-      ? `<effect>${tag("name", "Cross Dissolve")}${tag("effectid", "Cross Dissolve")}${tag("effectcategory", "Dissolve")}${tag("effecttype", "transition")}${tag("mediatype", "video")}</effect>`
-      : `<effect>${tag("name", "Cross Fade (+3dB)")}${tag("effectid", "KGAudioTransCrossFade3dB")}${tag("effecttype", "transition")}${tag("mediatype", "audio")}</effect>`) +
+    (type === "audio"
+      ? `<effect>${tag("name", "Cross Fade (+3dB)")}${tag("effectid", "KGAudioTransCrossFade3dB")}${tag("effecttype", "transition")}${tag("mediatype", "audio")}</effect>`
+      : kind === "dip-black" || kind === "dip-white"
+        ? dip(kind === "dip-black" ? 0 : 255)
+        : `<effect>${tag("name", "Cross Dissolve")}${tag("effectid", "Cross Dissolve")}${tag("effectcategory", "Dissolve")}${tag("effecttype", "transition")}${tag("mediatype", "video")}</effect>`) +
     `</transitionitem>`;
 
   /** One track element; `kind` decides whether this lane carries pictures or sound. */
@@ -140,7 +153,8 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
     let index = 0;
     for (const { item: c, fadeFromPrev, fadeToNext } of lane) {
       const a = assetOf(s, c);
-      if (fadeFromPrev) body += transition(c.start, c.start + fadeFromPrev, kind);
+      if (fadeFromPrev)
+        body += transition(c.start, c.start + fadeFromPrev, kind, c.transition?.kind);
       const id = `clipitem-${nextId++}`;
       const ids = clipIds.get(c.id) ?? {};
       ids[kind] = id;
@@ -231,6 +245,8 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
     if (c.keys && Object.keys(c.keys).length) counts.keys++;
     if (c.colorGrade || c.grade) counts.grade++;
     if (c.fadeIn || c.fadeOut) counts.fades++;
+    const style = transitionFrames(s, c) ? c.transition?.kind : undefined;
+    if (style && style !== "dip-black" && style !== "dip-white") counts.styled++;
   }
   const n = (k: number, what: string) => (k ? `${k} clip${k === 1 ? "" : "s"} with ${what}` : "");
   for (const line of [
@@ -239,6 +255,9 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
     n(counts.keys, "keyframes — the value at each clip's start is used"),
     n(counts.grade, "colour grades or looks — regrade, or apply the same LUT there"),
     n(counts.fades, "fades in/out — add them as transitions there"),
+    counts.styled
+      ? `${counts.styled} wipe, push, slide, iris or zoom transition${counts.styled === 1 ? "" : "s"} exported as cross dissolves — swap in the matching transition there`
+      : "",
     counts.titles
       ? `${counts.titles} title${counts.titles === 1 ? "" : "s"} exported as markers with their text — rebuild them as text layers`
       : "",

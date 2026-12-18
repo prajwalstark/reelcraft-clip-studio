@@ -245,7 +245,7 @@ Verified in Chromium with two renders of one test pattern — one dim and cool, 
 
 - **Premiere Pro:** File › Import, choose the `.xml`. **DaVinci Resolve:** File › Import › Timeline, choose the `.xml`.
 - **Relinking:** the browser never sees folders, so each clip points at its file *name*. Keep the `.xml` with your media; when the editor shows the media as offline, use Premiere's *Link Media* (or Resolve's *Relink*) and point it at that folder — files are matched by name.
-- **What comes across:** every clip with its exact source in/out points on its track (V1–V3, A1–A3); still images; each video clip's sound, linked to its picture; crossfades as a centred Cross Dissolve (and a Cross Fade on the sound); clip volume (as Audio Levels) and opacity; muted/hidden and locked tracks; the frame rate and frame size of the chosen export resolution. Clips that overlap on one track are placed on an extra track, because the format can't overlap clips. Titles become sequence markers carrying their text, over the time they were on screen. Timeline notes become point markers.
+- **What comes across:** every clip with its exact source in/out points on its track (V1–V3, A1–A3); still images; each video clip's sound, linked to its picture; crossfades as a centred Cross Dissolve (and a Cross Fade on the sound), dips to black or white as Dip to Color Dissolve, and other transition styles as Cross Dissolves (listed after export); clip volume (as Audio Levels) and opacity; muted/hidden and locked tracks; the frame rate and frame size of the chosen export resolution. Clips that overlap on one track are placed on an extra track, because the format can't overlap clips. Titles become sequence markers carrying their text, over the time they were on screen. Timeline notes become point markers.
 - **What doesn't (yet), and the export says how many clips are affected:** position, scale and rotation; crop; keyframes (a keyframed value exports as its value at the clip's start); colour grades and looks (apply the same LUT there); fades in/out; title styling.
 
 Verified by reading the exported XML back with OpenTimelineIO's Final Cut Pro 7 importer: a project with a 15-frame crossfade, a gap, overlapping overlays, a still image, a muted music bed, a quieter clip and a title came back with every clip, gap and transition at the right timeline frames and source frames (the dissolve centred on the cut with both clips' handles), the files referenced once with escaped names, and the title as a marker. In Chromium, the button downloaded `<project>.xml` and the same read-back matched the timeline. Unit tests check the structure: the transition pattern (`-1` on the joined edges), lanes for overlaps, links between picture and sound, filters, mutes, markers and escaping. Not yet tried in Premiere Pro or Resolve themselves.
@@ -307,6 +307,33 @@ The box and the picture use the same geometry function as the compositor, so wha
 
 Rotation and crop, verified in Chromium on a colour-bars clip at 50 % scale: Crop left 50 % left exactly the right half in place (x 0.50–0.75, blue → magenta → cyan); dragging the knob a quarter turn snapped to 90° and the picture measured x 0.359–0.641, y 0.50–0.944 — the cropped half turned about the clip's position, blue at the top; a 720p export's first frame measured the same box and colours. Grading the rotated clip turned exactly that area grey (chroma 0). In crop mode, dragging the (now right-hand) top edge 40 px set Crop top 22.2 % and moved the right edge to 0.578 as predicted; Undo removed it in one step. A rotation keyed 90° → 0° read 45° halfway, and rotation and crop survived a reload.
 
+## Transitions in Sequence Studio
+
+Select the later of two clips on a track and use **Transition from previous** in the inspector.
+- **Styles:**
+  - **Cross dissolve.**
+  - **Dip to black** and **Dip to white:** the outgoing shot fades into the colour over the first half and the incoming one out of it over the second.
+  - **Wipe**, **Push** and **Slide**, from the left, right, top or bottom. A wipe reveals the incoming shot from that edge, a push shoves the outgoing shot out the other side, and a slide moves the incoming shot in over it.
+  - **Iris:** a circle opening from the centre.
+  - **Cross zoom:** both shots push in through the cut.
+- **Length and changes:** **Add transition** overlaps the clips by half a second (at most each clip's length less a frame). **Length (frames)**, the style and the direction can be changed at any time, and each change is one undo step. **Remove transition** turns it into a straight cut where the first clip ends, when that's free.
+- **Timeline:** the transition shows as a hatched band at the start of the incoming clip, named on hover.
+- **Rendering:** preview and export draw transitions with the same compositor code, and each clip's grade, crop, rotation and keyframes still apply during the transition. A dip tints only the picture itself, so the transparent parts of titles and images stay transparent. Sound always crossfades.
+- **Saving and XML:** styles are saved with the project; an unknown style in a project file loads as a cross dissolve. In Premiere/Resolve XML, dips export as Dip to Color Dissolve, and the other styles as Cross Dissolves, which the export lists.
+
+Verified in Chromium with a red clip (with a white bar at its left edge) followed by a blue one and a 30-frame transition. At the midpoint the program monitor showed:
+- **Cross dissolve:** the two mixed.
+- **Dips:** all black or all white.
+- **Wipe from left:** blue on the left half and red on the right. **Wipe from bottom:** blue on the bottom half.
+- **Push from left:** blue on the left half, and the red shot shifted right with its white bar at the centre.
+- **Slide from right:** blue over the right half, with the red shot and its bar still in place on the left.
+- **Iris:** blue in the middle, red in the corners.
+- **Cross zoom:** the two mixed, with the red shot's bar pushed out of frame.
+
+The timeline band was named "Push from left". Remove made a straight cut at frame 60, and Undo restored the transition. The exported 720p MP4 with the push had the white bar at about 0%, 30%, 50% and 75% across at frames 30, 38, 45 and 52, and all blue at frame 60, matching the preview.
+
+Unit tests cover every style's geometry and timing, validation and labels, adding, restyling, lengthening and removing transitions (only cross dissolves fade the incoming picture; every style crossfades the sound), project round trips, and the XML output.
+
 ## Keyframes in Sequence Studio
 
 Select a clip and use the keyframe row under **Position X**, **Position Y**, **Scale**, **Rotation**, the four **Crop** edges, **Opacity** or **Volume** in the inspector:
@@ -334,7 +361,7 @@ Verified in Chromium with bars on V1 and footage at half size on V2: desaturatin
 
 **Export paths.** Where WebCodecs is available (Chrome, Edge, recent Safari and Firefox), exports are frame-exact: each output frame is decoded at its exact source timestamp, composited with the same code as the preview and encoded — the clip is never played, so no frames are dropped. MP4 (H.264 + AAC) is used when the browser can encode both, otherwise WebM (VP9 + Opus); the job shows which. Speed changes are rendered offline with a pitch-preserving time-stretch (WSOLA). How fast this runs depends on the device: with hardware video decode/encode it is typically faster than real time; on CPU-only machines it can take longer than the clip, but the result is still complete. If WebCodecs can't decode the source or encode the size at 720p/1080p, the export falls back to the original real-time capture: canvas + WebAudio + MediaRecorder exports run in real time. Keep the tab visible. Resolution is fixed by the selected preset, while frame rate/bitrate are targets and may vary under device load. Format selection prefers supported H.264 MP4, then browser-selected MP4, then WebM; the UI reports the available choice. MP4 alone does not guarantee H.264/AAC compatibility. Pitch preservation depends on the browser.
 
-Not implemented: AI highlight selection, face tracking, multitrack video/audio, external music mixing, transitions between clips, keyframes (Sequence Studio has them), noise reduction, a native Filmcraft/WASM engine, or guaranteed Instagram-compatible encoding on every browser. No placeholder controls are presented for these features.
+Not implemented: AI highlight selection, face tracking, multitrack video/audio, external music mixing, transitions between clips (Sequence Studio has them), keyframes (Sequence Studio has them), noise reduction, a native Filmcraft/WASM engine, or guaranteed Instagram-compatible encoding on every browser. No placeholder controls are presented for these features.
 
 ## Validation
 

@@ -7,6 +7,9 @@ import {
   deleteItem,
   removeAsset,
   crossfade,
+  addTransition,
+  removeTransition,
+  transitionFrames,
   clipLevel,
   changeFps,
   parseSequence,
@@ -74,6 +77,36 @@ describe("sequence editing", () => {
     expect(clipLevel(next, a!, 292.5, true) + clipLevel(next, b!, 292.5, true)).toBeCloseTo(1);
     expect(clipLevel(next, a!, 292.5)).toBe(1);
     expect(clipLevel(next, b!, 292.5)).toBeCloseTo(0.5);
+  });
+  it("adds, restyles, lengthens and removes transitions of any style", () => {
+    const s = pair();
+    let next = addTransition(s, s.items[1]!.id, 1, { kind: "push", edge: "top" });
+    let b = next.items[1]!;
+    expect(b.start).toBe(270);
+    expect(b.transition).toEqual({ from: s.items[0]!.id, frames: 30, kind: "push", edge: "top" });
+    // Only cross dissolves fade the incoming picture; every style crossfades the sound.
+    expect(clipLevel(next, b, 285)).toBe(1);
+    expect(clipLevel(next, b, 285, true)).toBeCloseTo(0.5);
+    // Restyling or changing the length re-places the clip against the previous one.
+    next = addTransition(next, b.id, 0.5, { kind: "dip-white" });
+    b = next.items[1]!;
+    expect([b.start, transitionFrames(next, b), b.transition!.kind]).toEqual([
+      285,
+      15,
+      "dip-white",
+    ]);
+    expect(b.transition!.edge).toBeUndefined();
+    next = addTransition(next, b.id, 2, { kind: "dip-white" });
+    expect(next.items[1]!.start).toBe(240);
+    // Removing it makes a straight cut where the previous clip ends.
+    const cut = removeTransition(next, b.id);
+    expect(cut.items[1]!.transition).toBeUndefined();
+    expect(cut.items[1]!.start).toBe(300);
+    // A stored style survives a round trip; an unknown one becomes a cross dissolve.
+    const saved = JSON.parse(JSON.stringify(next)) as Sequence;
+    expect(parseSequence(saved).items[1]!.transition!.kind).toBe("dip-white");
+    saved.items[1]!.transition = { ...saved.items[1]!.transition!, kind: "spin" as never };
+    expect(parseSequence(saved).items[1]!.transition).toEqual({ from: s.items[0]!.id, frames: 60 });
   });
   it("clears invalid transitions when a clip moves", () => {
     let s = pair();

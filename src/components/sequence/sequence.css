@@ -1301,3 +1301,14 @@
   max-width: 140px;
   margin-left: auto;
 }
+
+.seq-transition {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid #ffffff14;
+}
+.seq-transition-title {
+  font-size: 12px;
+  font-weight: 600;
+}

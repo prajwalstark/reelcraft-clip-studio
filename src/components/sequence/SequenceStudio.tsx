@@ -25,7 +25,6 @@ import {
   deleteItem,
   removeAsset,
   splitItem,
-  crossfade,
   changeFps,
   snapFrame,
   videoTrack,
@@ -58,6 +57,8 @@ import {
 } from "@/lib/sequence/keyframes";
 import { SequencePreview } from "./SequencePreview";
 import { TitleControls } from "./TitleControls";
+import { TransitionControls } from "./TransitionControls";
+import { transitionLabel } from "@/lib/sequence/transitions";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
 import { SmartCutPanel } from "./SmartCutPanel";
 import { SequenceColourMatch } from "./SequenceColourMatch";
@@ -1494,12 +1495,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                   onChange={(v) => patch({ fadeOut: v })}
                 />
               </div>
-              <button onClick={() => commit((s) => crossfade(s, clip.id))}>
-                Crossfade from previous · 0.5 s
-              </button>
-              {!!transitionFrames(sequence, clip) && (
-                <p className="seq-subtle">Crossfade: {transitionFrames(sequence, clip)} frames</p>
-              )}
+              <TransitionControls sequence={sequence} clip={clip} commit={commit} />
               <p className="seq-subtle">Fades affect picture and audio. V3 overlays V2 and V1.</p>
             </fieldset>
           ) : (
@@ -1849,6 +1845,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                       {!!transitionFrames(sequence, c) && (
                         <i
                           className="seq-crossfade"
+                          title={transitionLabel(c.transition?.kind, c.transition?.edge)}
                           style={{ width: (transitionFrames(sequence, c) / sequence.fps) * zoom }}
                         />
                       )}
