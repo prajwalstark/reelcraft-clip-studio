@@ -4,6 +4,8 @@ import type { ColorGrade } from "@/lib/reelforge/grading/primaries";
 import { type Enhancement, validEnhancement } from "./enhancer";
 import { DEFAULT_TITLE, type Title, readTitle, titleLayout, titleName } from "./titles";
 import { type Note, mapNotes, readNotes } from "./notes";
+import { type Edge, type TransitionKind, readTransitionStyle } from "./transitions";
+import { type BlendMode, type ChromaKey, readBlend, readKey } from "./compositing";
 import {
   MAX_CROP,
   type Keyframes,
@@ -51,7 +53,8 @@ export interface Item {
   fit: "contain" | "cover";
   fadeIn: number;
   fadeOut: number;
-  transition?: { from: string; frames: number };
+  /** A transition from the clip `from` that this clip overlaps by `frames` (cross dissolve by default). */
+  transition?: { from: string; frames: number; kind?: TransitionKind; edge?: Edge };
   /** Resolve-style wheels/curves for this clip (shared with the Shorts editor). */
   colorGrade?: ColorGrade | undefined;
   /** Imported look (LUT/CDL) by library id, mixed at `intensity`. */
@@ -67,6 +70,10 @@ export interface Item {
   title?: Title | undefined;
   /** Keyframed position, scale, rotation, crop, opacity and volume (offsets from `start`). */
   keys?: Keyframes | undefined;
+  /** How the clip combines with the tracks under it. Absent = Normal. */
+  blend?: BlendMode | undefined;
+  /** Chroma key (green / blue screen): this colour becomes transparent. */
+  key?: ChromaKey | undefined;
 }
 /** Optional transform fields, all 0 by default. */
 export const EXTRA_TRANSFORM = [
@@ -389,7 +396,17 @@ export function splitItem(s: Sequence, itemId: string, frame: number): Sequence 
     ),
   });
 }
-export function crossfade(s: Sequence, itemId: string, seconds = 0.5): Sequence {
+/**
+ * Put a transition between the previous clip on this clip's track and this one: the clip
+ * moves to overlap the previous one's end by `seconds` (at most each clip's length less a
+ * frame). Calling it again on a clip that has one changes its style or length.
+ */
+export function addTransition(
+  s: Sequence,
+  itemId: string,
+  seconds = 0.5,
+  style: { kind?: TransitionKind; edge?: Edge } = {},
+): Sequence {
   const c = s.items.find((x) => x.id === itemId);
   if (!c) return s;
   assertEditable(s, c.track);
@@ -405,12 +422,13 @@ export function crossfade(s: Sequence, itemId: string, seconds = 0.5): Sequence 
   if (frames < 1) throw new Error("Both clips need at least two frames.");
   const start = end(previous) - frames;
   if (start + c.frames > MAX_SECONDS * s.fps)
-    throw new Error("Crossfade exceeds the sequence limit.");
+    throw new Error("Transition exceeds the sequence limit.");
+  const transition = { from: previous.id, frames, ...readTransitionStyle(style) };
   const next = {
     ...s,
     items: s.items.map((x) =>
       x.id === c.id
-        ? { ...x, start, fadeIn: 0, transition: { from: previous.id, frames } }
+        ? { ...x, start, fadeIn: 0, transition }
         : x.id === previous.id
           ? { ...x, fadeOut: 0 }
           : x,
@@ -426,8 +444,38 @@ export function crossfade(s: Sequence, itemId: string, seconds = 0.5): Sequence 
         end(x) > start,
     )
   )
-    throw new Error("Crossfade would overlap a third clip. Move it first.");
+    throw new Error("The transition would overlap a third clip. Move it first.");
   return cleanTransitions(next);
+}
+/** A cross dissolve from the previous clip (see `addTransition`). */
+export const crossfade = (s: Sequence, itemId: string, seconds = 0.5) =>
+  addTransition(s, itemId, seconds);
+/**
+ * Remove the transition into this clip. The clip moves back to start where the previous one
+ * ends (a straight cut) when that's free; otherwise it stays, cutting in where it starts.
+ */
+export function removeTransition(s: Sequence, itemId: string): Sequence {
+  const c = s.items.find((x) => x.id === itemId);
+  if (!c?.transition) return s;
+  assertEditable(s, c.track);
+  const previous = transitionFrames(s, c)
+    ? s.items.find((x) => x.id === c.transition!.from)
+    : undefined;
+  const { transition: _t, ...rest } = c;
+  let moved: Item = rest;
+  if (previous) {
+    const start = end(previous);
+    const free = !s.items.some(
+      (x) =>
+        x.track === c.track &&
+        x.id !== c.id &&
+        x.id !== previous.id &&
+        x.start < start + c.frames &&
+        end(x) > start,
+    );
+    if (free && start + c.frames <= MAX_SECONDS * s.fps) moved = { ...rest, start };
+  }
+  return cleanTransitions({ ...s, items: s.items.map((x) => (x.id === c.id ? moved : x)) });
 }
 /** Resolve track/transition references once, outside per-sample mixing loops. */
 export function levelAt(s: Sequence, c: Item, audio = false) {
@@ -446,7 +494,9 @@ export function levelAt(s: Sequence, c: Item, audio = false) {
     let level =
       propAt(c, audio ? "volume" : "opacity", frame) *
       Math.min(1, c.fadeIn ? age / c.fadeIn : 1, c.fadeOut ? remaining / c.fadeOut : 1);
-    if (incoming) level *= Math.min(1, age / incoming);
+    // A cross dissolve fades the incoming picture in; other transitions are drawn by the
+    // compositor (see transitionLook). Sound always crossfades.
+    if (incoming && (audio || !c.transition?.kind)) level *= Math.min(1, age / incoming);
     if (next && frame >= next.start) level *= Math.max(0, remaining / outgoing);
     return level;
   };
@@ -693,10 +743,30 @@ export function parseSequence(value: unknown): Sequence {
   // Grading fields are validated like the Shorts editor's; anything malformed is dropped.
   // Keyframes likewise: malformed keys are dropped and values clamped to each property's range.
   clean.items = clean.items.map((c) => {
-    const { colorGrade: _cg, grade: _g, keys: _k, title: _t, ...rest } = c;
+    const {
+      colorGrade: _cg,
+      grade: _g,
+      keys: _k,
+      title: _t,
+      transition: tr,
+      blend: _b,
+      key: _key,
+      ...rest
+    } = c;
     const keys = readKeyframes(c.keys);
     const title = c.title ? readTitle(c.title) : null;
-    return { ...rest, ...readGradable(c), ...(keys ? { keys } : {}), ...(title ? { title } : {}) };
+    // Transition styles are validated; an unknown one becomes a cross dissolve.
+    const transition = tr && { from: tr.from, frames: tr.frames, ...readTransitionStyle(tr) };
+    return {
+      ...rest,
+      ...readGradable(c),
+      ...(keys ? { keys } : {}),
+      ...(title ? { title } : {}),
+      ...(transition ? { transition } : {}),
+      // Blend modes and keys are validated; unknown or malformed ones are dropped.
+      ...(readBlend(c.blend) ? { blend: readBlend(c.blend) } : {}),
+      ...(readKey(c.key) && !c.title ? { key: readKey(c.key) } : {}),
+    };
   });
   const notes = readNotes(s.notes);
   if (notes) clean.notes = notes;

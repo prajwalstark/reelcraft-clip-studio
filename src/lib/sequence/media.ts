@@ -1,6 +1,7 @@
 import { FrameEnhancer, enhancementActive } from "./enhancer";
 import { lookRenderer } from "@/lib/reelforge/grading/gpu";
 import { assertGradeRenderable, gradeJobFor } from "@/lib/reelforge/grading/job";
+import { compositeOp, keyPixels } from "./compositing";
 import {
   ALL_FORMATS,
   Input,
@@ -33,7 +34,9 @@ import {
   trackOf,
   end,
   placement,
+  transitionFrames,
 } from "./model";
+import { type Look, transitionLook } from "./transitions";
 import { audible, propAt } from "./keyframes";
 import { ensureFont, renderTitle, titleAnimAt } from "./titles";
 export type Files = Map<string, File>;
@@ -183,6 +186,33 @@ export function mixPacket(
     }
   }
 }
+/**
+ * How clip `c` is drawn at `frame` when it's half of a transition (the incoming clip, or the
+ * outgoing one under it); null outside transitions.
+ */
+export function lookAt(s: Sequence, c: Item, frame: number, w: number, h: number): Look | null {
+  const incoming = transitionFrames(s, c);
+  if (incoming && frame < c.start + incoming)
+    return transitionLook(
+      c.transition!.kind,
+      c.transition!.edge,
+      "in",
+      (frame - c.start) / incoming,
+      w,
+      h,
+    );
+  const next = s.items.find((x) => x.transition?.from === c.id && transitionFrames(s, x) > 0);
+  if (next && frame >= next.start)
+    return transitionLook(
+      next.transition!.kind,
+      next.transition!.edge,
+      "out",
+      (frame - next.start) / transitionFrames(s, next),
+      w,
+      h,
+    );
+  return null;
+}
 export class MediaSession {
   private inputs = new Map<string, Input>();
   private pictures = new Map<string, ImageBitmap>();
@@ -192,6 +222,10 @@ export class MediaSession {
   private enhancer: FrameEnhancer | undefined;
   /** Scratch layer for grading one clip before compositing it. */
   private layer: HTMLCanvasElement | undefined;
+  /** Scratch layer for keying (and then grading) one clip. */
+  private keyLayer: HTMLCanvasElement | undefined;
+  /** Scratch layer for tinting one clip during a dip transition. */
+  private tintLayer: HTMLCanvasElement | undefined;
   prepareEnhancement(width: number, height: number) {
     if (enhancementActive(this.s.enhancement)) {
       this.enhancer ??= new FrameEnhancer();
@@ -305,6 +339,11 @@ export class MediaSession {
         image = wrapped.canvas;
       }
       this.signal.throwIfAborted();
+      const look = lookAt(s, c, frame, canvas.width, canvas.height);
+      if (look?.hidden) {
+        await this.finishClip(c, frame, sequential);
+        continue;
+      }
       // Crop the source, then draw the visible part rotated about the clip's position.
       const pl = placement(s, c, frame, canvas.width, canvas.height);
       const { width: iw, height: ih } = image as { width: number; height: number };
@@ -319,38 +358,83 @@ export class MediaSession {
       const job = gradeJobFor(c, c.sourceIn + (frame - c.start) / s.fps);
       const renderer = job ? lookRenderer() : null;
       let picture: CanvasImageSource = image;
-      if (job && renderer) {
-        // Grade this clip alone on its own layer (the cropped picture, at about its drawn size),
-        // then composite it, so the grade never touches lower tracks showing through.
-        const k = Math.min(1, (2 * Math.max(canvas.width, canvas.height)) / Math.max(v.w, v.h));
+      const key = c.title ? undefined : c.key;
+      if ((job && renderer) || key) {
+        // Key and grade this clip alone on its own layer (the cropped picture, at about its drawn
+        // size), then composite it, so neither touches lower tracks showing through. A key is
+        // pulled on the CPU, so its layer is at most the frame's size.
+        const cap = (key ? 1 : 2) * Math.max(canvas.width, canvas.height);
+        const k = Math.min(1, cap / Math.max(v.w, v.h));
         const lw = Math.max(1, Math.round(v.w * k)),
           lh = Math.max(1, Math.round(v.h * k));
-        this.layer ??= document.createElement("canvas");
-        const layer = this.layer;
+        // A keyed layer is read back every frame, so it gets its own CPU-friendly canvas.
+        const layer = key
+          ? (this.keyLayer ??= document.createElement("canvas"))
+          : (this.layer ??= document.createElement("canvas"));
         if (layer.width !== lw || layer.height !== lh) {
           layer.width = lw;
           layer.height = lh;
         }
-        const lctx = layer.getContext("2d")!;
+        const lctx = layer.getContext("2d", { willReadFrequently: !!key })!;
         lctx.globalAlpha = 1;
         lctx.imageSmoothingEnabled = true;
         lctx.imageSmoothingQuality = "high";
         lctx.clearRect(0, 0, lw, lh);
         lctx.drawImage(image, src.x, src.y, src.w, src.h, 0, 0, lw, lh);
+        if (key) {
+          // The key reads the source's own colours, before any grade.
+          const pixels = lctx.getImageData(0, 0, lw, lh);
+          keyPixels(pixels.data, key);
+          lctx.putImageData(pixels, 0, 0);
+        }
         // The layer holds the cropped picture; a mask is placed on the whole (uncropped) one.
         const fw = Math.max(1e-3, 1 - pl.crop.l - pl.crop.r),
           fh = Math.max(1e-3, 1 - pl.crop.t - pl.crop.b);
-        renderer.apply(lctx, job, 0, 0, lw, lh, {
-          x: (-pl.crop.l / fw) * lw,
-          y: (-pl.crop.t / fh) * lh,
-          w: lw / fw,
-          h: lh / fh,
-        });
+        if (job && renderer)
+          renderer.apply(lctx, job, 0, 0, lw, lh, {
+            x: (-pl.crop.l / fw) * lw,
+            y: (-pl.crop.t / fh) * lh,
+            w: lw / fw,
+            h: lh / fh,
+          });
         picture = layer;
         Object.assign(src, { x: 0, y: 0, w: lw, h: lh });
       }
+      if (look?.tint) {
+        // A dip covers the picture itself (not its transparent parts) with the colour.
+        const tw = Math.max(1, Math.round(src.w)),
+          th = Math.max(1, Math.round(src.h));
+        this.tintLayer ??= document.createElement("canvas");
+        const tl = this.tintLayer;
+        if (tl.width !== tw || tl.height !== th) Object.assign(tl, { width: tw, height: th });
+        const tctx = tl.getContext("2d")!;
+        tctx.globalCompositeOperation = "source-over";
+        tctx.globalAlpha = 1;
+        tctx.clearRect(0, 0, tw, th);
+        tctx.drawImage(picture, src.x, src.y, src.w, src.h, 0, 0, tw, th);
+        tctx.globalCompositeOperation = "source-atop";
+        tctx.globalAlpha = look.tint.alpha;
+        tctx.fillStyle = look.tint.color;
+        tctx.fillRect(0, 0, tw, th);
+        tctx.globalCompositeOperation = "source-over";
+        picture = tl;
+        Object.assign(src, { x: 0, y: 0, w: tw, h: th });
+      }
       ctx.save();
-      ctx.globalAlpha = clipLevel(s, c, frame) * (anim?.alpha ?? 1);
+      ctx.globalAlpha = clipLevel(s, c, frame) * (anim?.alpha ?? 1) * (look?.alpha ?? 1);
+      ctx.globalCompositeOperation = compositeOp(c.blend);
+      if (look?.clip) {
+        ctx.beginPath();
+        if ("rect" in look.clip) ctx.rect(...look.clip.rect);
+        else ctx.arc(...look.clip.circle, 0, 2 * Math.PI);
+        ctx.clip();
+      }
+      if (look && (look.dx || look.dy || look.scale !== 1)) {
+        // Transition motion: about the frame's centre.
+        ctx.translate(canvas.width / 2 + look.dx, canvas.height / 2 + look.dy);
+        ctx.scale(look.scale, look.scale);
+        ctx.translate(-canvas.width / 2, -canvas.height / 2);
+      }
       ctx.translate(pl.cx, pl.cy);
       if (pl.rad) ctx.rotate(pl.rad);
       if (anim && c.title) {
@@ -361,18 +445,21 @@ export class MediaSession {
       }
       ctx.drawImage(picture, src.x, src.y, src.w, src.h, v.x, v.y, v.w, v.h);
       ctx.restore();
-      if (sequential && frame === end(c) - 1) {
-        const iterator = this.iterators.get(c.id);
-        if (iterator) await bounded(iterator.return(), this.signal);
-        this.iterators.delete(c.id);
-        this.sinks.delete(c.id);
-      }
+      await this.finishClip(c, frame, sequential);
     }
     ctx.globalAlpha = 1;
     if (enhancementActive(s.enhancement)) {
       this.enhancer ??= new FrameEnhancer();
       this.enhancer.apply(canvas, s.enhancement!);
     }
+  }
+  /** After a clip's last frame in a sequential (export) pass, release its decoder. */
+  private async finishClip(c: Item, frame: number, sequential: boolean) {
+    if (!sequential || frame !== end(c) - 1) return;
+    const iterator = this.iterators.get(c.id);
+    if (iterator) await bounded(iterator.return(), this.signal);
+    this.iterators.delete(c.id);
+    this.sinks.delete(c.id);
   }
   async audio(progress: (value: number) => void = () => {}): Promise<AudioBuffer | null> {
     const clips = this.s.items.filter(

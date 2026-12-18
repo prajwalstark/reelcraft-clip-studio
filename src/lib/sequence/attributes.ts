@@ -13,6 +13,8 @@ export type AttrGroup =
   | "volume"
   | "grade"
   | "look"
+  | "blend"
+  | "key"
   | "titleStyle"
   | "titleAnim";
 
@@ -75,6 +77,14 @@ export const GROUPS: {
   {
     id: "look",
     label: "Look (LUT / CDL)",
+    hint: "",
+    props: [],
+    fits: (c) => visual(c) && media(c),
+  },
+  { id: "blend", label: "Blend mode", hint: "", props: [], fits: visual },
+  {
+    id: "key",
+    label: "Green / blue screen key",
     hint: "",
     props: [],
     fits: (c) => visual(c) && media(c),
@@ -143,6 +153,8 @@ export function attributesPatch(
     if (id === "grade")
       patch.colorGrade = from.colorGrade ? structuredClone(from.colorGrade) : undefined;
     if (id === "look") patch.grade = from.grade ? { ...from.grade } : undefined;
+    if (id === "blend") patch.blend = from.blend;
+    if (id === "key") patch.key = from.key ? { ...from.key } : undefined;
     if (to.title && from.title) {
       if (id === "titleStyle")
         patch.title = readTitle({ ...(patch.title ?? to.title), ...titleStyle(from.title) })!;

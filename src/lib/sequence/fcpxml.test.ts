@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { lanes, sequenceToFcpXml } from "./fcpxml";
-import { addItem, addTitle, crossfade, fresh, patchItem, type Sequence } from "./model";
+import {
+  addItem,
+  addTitle,
+  addTransition,
+  crossfade,
+  fresh,
+  patchItem,
+  type Sequence,
+} from "./model";
 
 function project(): Sequence {
   let s = fresh();
@@ -107,6 +115,32 @@ describe("sequenceToFcpXml", () => {
       "390",
     ]);
   });
+  it("writes dips as Dip to Color and reports styles that become dissolves", () => {
+    let s = project();
+    s = addTransition(s, s.items[1]!.id, 0.5, { kind: "dip-white" });
+    let out = sequenceToFcpXml(s);
+    let doc = new DOMParser().parseFromString(out.xml, "text/xml");
+    const fx = doc.querySelector("video transitionitem effect")!;
+    expect(fx.querySelector("effectid")!.textContent).toBe("Dip to Color Dissolve");
+    expect(fx.querySelector("parameter value red")!.textContent).toBe("255");
+    expect(doc.querySelector("audio transitionitem effectid")!.textContent).toBe(
+      "KGAudioTransCrossFade3dB",
+    );
+    expect(out.notes.join(" ")).not.toMatch(/exported as cross dissolves/);
+    s = addTransition(s, s.items[1]!.id, 0.5, { kind: "wipe", edge: "right" });
+    out = sequenceToFcpXml(s);
+    doc = new DOMParser().parseFromString(out.xml, "text/xml");
+    expect(doc.querySelector("video transitionitem effectid")!.textContent).toBe("Cross Dissolve");
+    expect(out.notes.join(" ")).toMatch(
+      /1 wipe, push, slide, iris or zoom transition exported as cross dissolves/,
+    );
+    expect(out.notes.join(" ")).not.toMatch(/blend modes/);
+    s = patchItem(s, s.items[0]!.id, { blend: "screen" });
+    expect(sequenceToFcpXml(s).notes.join(" ")).toMatch(
+      /1 clip with blend modes or green\/blue screen keys/,
+    );
+  });
+
   it("puts overlapping clips on extra tracks and carries opacity, volume and mutes", () => {
     const doc = parse(sequenceToFcpXml(project()).xml);
     const video = doc.querySelectorAll("media > video > track");
