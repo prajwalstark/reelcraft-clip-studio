@@ -76,7 +76,16 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
   const { width, height } = dimensions(s, res);
   const total = Math.max(0, ...s.items.map(end));
   const notes: string[] = [];
-  const counts = { motion: 0, crop: 0, keys: 0, grade: 0, fades: 0, titles: 0, styled: 0 };
+  const counts = {
+    motion: 0,
+    crop: 0,
+    keys: 0,
+    grade: 0,
+    fades: 0,
+    titles: 0,
+    styled: 0,
+    blend: 0,
+  };
 
   // One <file> per source; later references use its id alone.
   const fileIds = new Map<string, string>();
@@ -245,6 +254,7 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
     if (c.keys && Object.keys(c.keys).length) counts.keys++;
     if (c.colorGrade || c.grade) counts.grade++;
     if (c.fadeIn || c.fadeOut) counts.fades++;
+    if (c.blend || c.key) counts.blend++;
     const style = transitionFrames(s, c) ? c.transition?.kind : undefined;
     if (style && style !== "dip-black" && style !== "dip-white") counts.styled++;
   }
@@ -255,6 +265,7 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
     n(counts.keys, "keyframes — the value at each clip's start is used"),
     n(counts.grade, "colour grades or looks — regrade, or apply the same LUT there"),
     n(counts.fades, "fades in/out — add them as transitions there"),
+    n(counts.blend, "blend modes or green/blue screen keys — set them there"),
     counts.styled
       ? `${counts.styled} wipe, push, slide, iris or zoom transition${counts.styled === 1 ? "" : "s"} exported as cross dissolves — swap in the matching transition there`
       : "",

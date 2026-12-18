@@ -1312,3 +1312,19 @@
   font-size: 12px;
   font-weight: 600;
 }
+.seq-compositing {
+  border-top: 1px solid #ffffff14;
+  margin-top: 4px;
+}
+.seq-key-colour {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.seq-key-colour .seq-field {
+  flex: 1;
+  margin-bottom: 0;
+}
+.seq-key-colour button[aria-pressed="true"] {
+  border-color: var(--sq-accent);
+}

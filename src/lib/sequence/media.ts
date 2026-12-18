@@ -1,6 +1,7 @@
 import { FrameEnhancer, enhancementActive } from "./enhancer";
 import { lookRenderer } from "@/lib/reelforge/grading/gpu";
 import { assertGradeRenderable, gradeJobFor } from "@/lib/reelforge/grading/job";
+import { compositeOp, keyPixels } from "./compositing";
 import {
   ALL_FORMATS,
   Input,
@@ -221,6 +222,8 @@ export class MediaSession {
   private enhancer: FrameEnhancer | undefined;
   /** Scratch layer for grading one clip before compositing it. */
   private layer: HTMLCanvasElement | undefined;
+  /** Scratch layer for keying (and then grading) one clip. */
+  private keyLayer: HTMLCanvasElement | undefined;
   /** Scratch layer for tinting one clip during a dip transition. */
   private tintLayer: HTMLCanvasElement | undefined;
   prepareEnhancement(width: number, height: number) {
@@ -355,33 +358,45 @@ export class MediaSession {
       const job = gradeJobFor(c, c.sourceIn + (frame - c.start) / s.fps);
       const renderer = job ? lookRenderer() : null;
       let picture: CanvasImageSource = image;
-      if (job && renderer) {
-        // Grade this clip alone on its own layer (the cropped picture, at about its drawn size),
-        // then composite it, so the grade never touches lower tracks showing through.
-        const k = Math.min(1, (2 * Math.max(canvas.width, canvas.height)) / Math.max(v.w, v.h));
+      const key = c.title ? undefined : c.key;
+      if ((job && renderer) || key) {
+        // Key and grade this clip alone on its own layer (the cropped picture, at about its drawn
+        // size), then composite it, so neither touches lower tracks showing through. A key is
+        // pulled on the CPU, so its layer is at most the frame's size.
+        const cap = (key ? 1 : 2) * Math.max(canvas.width, canvas.height);
+        const k = Math.min(1, cap / Math.max(v.w, v.h));
         const lw = Math.max(1, Math.round(v.w * k)),
           lh = Math.max(1, Math.round(v.h * k));
-        this.layer ??= document.createElement("canvas");
-        const layer = this.layer;
+        // A keyed layer is read back every frame, so it gets its own CPU-friendly canvas.
+        const layer = key
+          ? (this.keyLayer ??= document.createElement("canvas"))
+          : (this.layer ??= document.createElement("canvas"));
         if (layer.width !== lw || layer.height !== lh) {
           layer.width = lw;
           layer.height = lh;
         }
-        const lctx = layer.getContext("2d")!;
+        const lctx = layer.getContext("2d", { willReadFrequently: !!key })!;
         lctx.globalAlpha = 1;
         lctx.imageSmoothingEnabled = true;
         lctx.imageSmoothingQuality = "high";
         lctx.clearRect(0, 0, lw, lh);
         lctx.drawImage(image, src.x, src.y, src.w, src.h, 0, 0, lw, lh);
+        if (key) {
+          // The key reads the source's own colours, before any grade.
+          const pixels = lctx.getImageData(0, 0, lw, lh);
+          keyPixels(pixels.data, key);
+          lctx.putImageData(pixels, 0, 0);
+        }
         // The layer holds the cropped picture; a mask is placed on the whole (uncropped) one.
         const fw = Math.max(1e-3, 1 - pl.crop.l - pl.crop.r),
           fh = Math.max(1e-3, 1 - pl.crop.t - pl.crop.b);
-        renderer.apply(lctx, job, 0, 0, lw, lh, {
-          x: (-pl.crop.l / fw) * lw,
-          y: (-pl.crop.t / fh) * lh,
-          w: lw / fw,
-          h: lh / fh,
-        });
+        if (job && renderer)
+          renderer.apply(lctx, job, 0, 0, lw, lh, {
+            x: (-pl.crop.l / fw) * lw,
+            y: (-pl.crop.t / fh) * lh,
+            w: lw / fw,
+            h: lh / fh,
+          });
         picture = layer;
         Object.assign(src, { x: 0, y: 0, w: lw, h: lh });
       }
@@ -407,6 +422,7 @@ export class MediaSession {
       }
       ctx.save();
       ctx.globalAlpha = clipLevel(s, c, frame) * (anim?.alpha ?? 1) * (look?.alpha ?? 1);
+      ctx.globalCompositeOperation = compositeOp(c.blend);
       if (look?.clip) {
         ctx.beginPath();
         if ("rect" in look.clip) ctx.rect(...look.clip.rect);

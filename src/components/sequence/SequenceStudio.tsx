@@ -57,6 +57,7 @@ import {
 } from "@/lib/sequence/keyframes";
 import { SequencePreview } from "./SequencePreview";
 import { TitleControls } from "./TitleControls";
+import { CompositingControls } from "./CompositingControls";
 import { TransitionControls } from "./TransitionControls";
 import { transitionLabel } from "@/lib/sequence/transitions";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
@@ -1374,6 +1375,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                     Or work on the picture: drag to move, corners to scale, the knob to rotate, and
                     Crop for edge handles.
                   </p>
+                  <CompositingControls clip={clip} commit={commit} />
                   {!clip.title && (
                     <>
                       <label className="seq-field">

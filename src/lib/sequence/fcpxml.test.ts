@@ -134,6 +134,11 @@ describe("sequenceToFcpXml", () => {
     expect(out.notes.join(" ")).toMatch(
       /1 wipe, push, slide, iris or zoom transition exported as cross dissolves/,
     );
+    expect(out.notes.join(" ")).not.toMatch(/blend modes/);
+    s = patchItem(s, s.items[0]!.id, { blend: "screen" });
+    expect(sequenceToFcpXml(s).notes.join(" ")).toMatch(
+      /1 clip with blend modes or green\/blue screen keys/,
+    );
   });
 
   it("puts overlapping clips on extra tracks and carries opacity, volume and mutes", () => {

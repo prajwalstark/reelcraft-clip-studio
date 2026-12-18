@@ -85,7 +85,7 @@ it("disables settings no target can take, remembers choices and closes on Escape
   expect(screen.getByLabelText(/Colour wheels/)).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByLabelText(/^Opacity/));
   fireEvent.click(screen.getByRole("button", { name: "Paste to 1 clip" }));
-  expect(onPaste.mock.calls[0]![1]).toEqual(["transform", "crop", "fades"]);
+  expect(onPaste.mock.calls[0]![1]).toEqual(["transform", "crop", "fades", "blend"]);
   expect(JSON.parse(localStorage.getItem("reelcraft.seq-paste-groups")!)).not.toContain("opacity");
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(onClose).toHaveBeenCalled();

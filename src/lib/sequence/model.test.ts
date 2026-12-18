@@ -108,6 +108,16 @@ describe("sequence editing", () => {
     saved.items[1]!.transition = { ...saved.items[1]!.transition!, kind: "spin" as never };
     expect(parseSequence(saved).items[1]!.transition).toEqual({ from: s.items[0]!.id, frames: 60 });
   });
+  it("keeps valid blend modes and keys through a save, and drops malformed ones", () => {
+    let s = pair();
+    const key = { color: "#00b140", similarity: 0.4, smoothness: 0.15, spill: 0.5 };
+    s = patchItem(s, s.items[0]!.id, { blend: "screen", key });
+    const saved = JSON.parse(JSON.stringify(s)) as Sequence;
+    expect(parseSequence(saved).items[0]).toMatchObject({ blend: "screen", key });
+    saved.items[0] = { ...saved.items[0]!, blend: "dissolve" as never, key: { color: 3 } as never };
+    const back = parseSequence(saved).items[0]!;
+    expect("blend" in back || "key" in back).toBe(false);
+  });
   it("clears invalid transitions when a clip moves", () => {
     let s = pair();
     s = crossfade(s, s.items[1]!.id);

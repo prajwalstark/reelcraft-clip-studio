@@ -133,6 +133,8 @@ describe("pasteAttributes", () => {
       "volume",
       "grade",
       "look",
+      "blend",
+      "key",
     ]);
     const r = pasteAttributes(s, copy(s, s.items[0]!), [v2, a1], all);
     const to = r.sequence.items.find((c) => c.id === v2)!;
@@ -168,6 +170,7 @@ describe("pasteAttributes", () => {
       "crop",
       "opacity",
       "fades",
+      "blend",
       "titleStyle",
       "titleAnim",
     ]);
@@ -205,6 +208,26 @@ describe("pasteAttributes", () => {
     const without = { ...s, items: s.items.slice(1) };
     const r = pasteAttributes(without, src, [ids(s).v2], ["opacity"]);
     expect(r.sequence.items[0]!.opacity).toBe(0.8);
+  });
+});
+
+describe("compositing attributes", () => {
+  it("pastes blend modes to any picture and keys only to media", () => {
+    let s = seq();
+    const { v1, v2, title } = ids(s);
+    const key = { color: "#0047bb", similarity: 0.5, smoothness: 0.1, spill: 0.3 };
+    s = patchItem(s, v1, { blend: "multiply", key });
+    const from = s.items.find((c) => c.id === v1)!;
+    const r = pasteAttributes(s, copy(s, from), [v2, title], ["blend", "key"]);
+    const at = (id: string) => r.sequence.items.find((c) => c.id === id)!;
+    expect(at(v2)).toMatchObject({ blend: "multiply", key });
+    expect(at(v2).key).not.toBe(from.key);
+    expect(at(title).blend).toBe("multiply");
+    expect(at(title).key).toBeUndefined();
+    // Pasting from a plain clip clears them.
+    const plain = s.items.find((c) => c.id === v2)!;
+    const back = pasteAttributes(r.sequence, copy(s, plain), [v1], ["blend", "key"]).sequence;
+    expect(back.items.find((c) => c.id === v1)).toMatchObject({ blend: undefined, key: undefined });
   });
 });
 

@@ -5,6 +5,7 @@ import { type Enhancement, validEnhancement } from "./enhancer";
 import { DEFAULT_TITLE, type Title, readTitle, titleLayout, titleName } from "./titles";
 import { type Note, mapNotes, readNotes } from "./notes";
 import { type Edge, type TransitionKind, readTransitionStyle } from "./transitions";
+import { type BlendMode, type ChromaKey, readBlend, readKey } from "./compositing";
 import {
   MAX_CROP,
   type Keyframes,
@@ -69,6 +70,10 @@ export interface Item {
   title?: Title | undefined;
   /** Keyframed position, scale, rotation, crop, opacity and volume (offsets from `start`). */
   keys?: Keyframes | undefined;
+  /** How the clip combines with the tracks under it. Absent = Normal. */
+  blend?: BlendMode | undefined;
+  /** Chroma key (green / blue screen): this colour becomes transparent. */
+  key?: ChromaKey | undefined;
 }
 /** Optional transform fields, all 0 by default. */
 export const EXTRA_TRANSFORM = [
@@ -738,7 +743,16 @@ export function parseSequence(value: unknown): Sequence {
   // Grading fields are validated like the Shorts editor's; anything malformed is dropped.
   // Keyframes likewise: malformed keys are dropped and values clamped to each property's range.
   clean.items = clean.items.map((c) => {
-    const { colorGrade: _cg, grade: _g, keys: _k, title: _t, transition: tr, ...rest } = c;
+    const {
+      colorGrade: _cg,
+      grade: _g,
+      keys: _k,
+      title: _t,
+      transition: tr,
+      blend: _b,
+      key: _key,
+      ...rest
+    } = c;
     const keys = readKeyframes(c.keys);
     const title = c.title ? readTitle(c.title) : null;
     // Transition styles are validated; an unknown one becomes a cross dissolve.
@@ -749,6 +763,9 @@ export function parseSequence(value: unknown): Sequence {
       ...(keys ? { keys } : {}),
       ...(title ? { title } : {}),
       ...(transition ? { transition } : {}),
+      // Blend modes and keys are validated; unknown or malformed ones are dropped.
+      ...(readBlend(c.blend) ? { blend: readBlend(c.blend) } : {}),
+      ...(readKey(c.key) && !c.title ? { key: readKey(c.key) } : {}),
     };
   });
   const notes = readNotes(s.notes);
