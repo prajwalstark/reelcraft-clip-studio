@@ -4,7 +4,8 @@ import { onMatteView } from "@/lib/reelforge/grading/job";
 import { type Sequence, totalFrames, dimensions, placement, end } from "@/lib/sequence/model";
 import { editMaskAt, maskAt, type GradeMask } from "@/lib/reelforge/grading/mask";
 import { MaskOverlay } from "@/components/reelforge/MaskOverlay";
-import { MediaSession, bounded, type Files } from "@/lib/sequence/media";
+import { MediaSession, RATE, bounded, type Files } from "@/lib/sequence/media";
+import { type Loudness, measureInWorker } from "@/lib/sequence/loudness";
 import { TransformOverlay, type TransformProps } from "./TransformOverlay";
 
 export function SequencePreview({
@@ -57,6 +58,9 @@ export function SequencePreview({
     setter = useRef(onFrame);
   current.current = frame;
   setter.current = onFrame;
+  // Momentary and short-term loudness of the mix being played (what's heard, output gain included).
+  const [meter, setMeter] = useState<{ sequence: Sequence; result: Loudness } | null>(null);
+  const metered = useRef<Sequence | null>(null);
   const [playing, setPlaying] = useState(false),
     [preparing, setPreparing] = useState(false),
     [error, setError] = useState("");
@@ -175,6 +179,16 @@ export function SequencePreview({
         audioSession.dispose();
         if (controller.signal.aborted || token !== playToken) return;
         cachedAudio = { sequence, buffer: audio };
+        if (audio && metered.current !== sequence) {
+          metered.current = sequence;
+          const copies = [0, 1].map((ch) => audio.getChannelData(ch).slice());
+          measureInWorker(copies, RATE, controller.signal, { peak: false }).then(
+            (result) => setMeter({ sequence, result }),
+            () => {
+              if (metered.current === sequence) metered.current = null;
+            },
+          );
+        }
         if (current.current >= totalFrames(sequence) - 1) setter.current(0);
         offset = current.current >= totalFrames(sequence) - 1 ? 0 : current.current / sequence.fps;
         anchor = context!.currentTime;
@@ -355,6 +369,10 @@ export function SequencePreview({
           s
         </span>
         <span className="seq-subtle">Frame {frame}</span>
+        <LoudnessMeter
+          result={meter?.sequence === sequence ? meter.result : null}
+          seconds={frame / sequence.fps}
+        />
       </div>
       <input
         aria-label="Sequence playhead"
@@ -370,5 +388,44 @@ export function SequencePreview({
         }}
       />
     </section>
+  );
+}
+
+const FLOOR = -60;
+const show = (v: number) => (Number.isFinite(v) && v > FLOOR ? v.toFixed(1) : "−∞");
+
+/** Momentary (bar) and short-term loudness at the playhead, once the mix has been played. */
+function LoudnessMeter({ result, seconds }: { result: Loudness | null; seconds: number }) {
+  if (!result || !result.momentary.length)
+    return (
+      <span className="seq-loud-meter seq-subtle" title="Play the sequence to meter its loudness">
+        LUFS —
+      </span>
+    );
+  // The 400 ms / 3 s windows that end at the playhead.
+  const i = Math.min(
+    result.momentary.length - 1,
+    Math.max(0, Math.floor(seconds / result.step) - 1),
+  );
+  const m = result.momentary[i]!,
+    st = result.shortTerm[i]!;
+  const level = Number.isFinite(m) ? Math.min(0, Math.max(FLOOR, m)) : FLOOR;
+  return (
+    <span className="seq-loud-meter">
+      <span
+        className="seq-loud-bar"
+        role="meter"
+        aria-label="Momentary loudness"
+        aria-valuemin={FLOOR}
+        aria-valuemax={0}
+        aria-valuenow={Math.round(level * 10) / 10}
+        aria-valuetext={`Momentary ${show(m)} LUFS, short-term ${show(st)} LUFS`}
+      >
+        <i style={{ width: `${((level - FLOOR) / -FLOOR) * 100}%` }} />
+      </span>
+      <span>
+        M {show(m)} · S {show(st)} LUFS
+      </span>
+    </span>
   );
 }

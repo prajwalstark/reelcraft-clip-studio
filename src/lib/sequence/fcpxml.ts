@@ -278,6 +278,10 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
       : "",
   ])
     if (line) notes.push(line);
+  if (s.outputGain)
+    notes.push(
+      `Output gain of ${s.outputGain > 0 ? "+" : ""}${s.outputGain.toFixed(1)} dB — apply it to the mix there`,
+    );
 
   // Notes become point markers (no out point), so review comments reach the editor too.
   for (const n of s.notes ?? []) {
