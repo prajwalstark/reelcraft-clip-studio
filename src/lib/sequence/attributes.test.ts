@@ -131,6 +131,7 @@ describe("pasteAttributes", () => {
       "fit",
       "fades",
       "volume",
+      "audioFx",
       "grade",
       "look",
       "effects",
