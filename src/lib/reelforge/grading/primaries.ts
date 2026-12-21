@@ -30,7 +30,61 @@ export interface ColorGrade {
   curves: Partial<Record<CurveKind, CurvePoints>>;
   /** Limit the wheels and curves to part of the picture (a power window). */
   mask?: GradeMask | undefined;
+  /** Basic correction (absent = 0): exposure in stops, −3…3. */
+  exposure?: number | undefined;
+  /** Basic tone, each −1…1 (absent = 0). */
+  highlights?: number | undefined;
+  shadows?: number | undefined;
+  whites?: number | undefined;
+  blacks?: number | undefined;
+  /** Saturation that favours muted colours, −1…1 (absent = 0). */
+  vibrance?: number | undefined;
+  /** HSL secondary: a qualifier picks a colour range, and only that range is adjusted. */
+  secondary?: Secondary | undefined;
 }
+
+/** An HSL qualifier and the correction applied inside it. Hues are in turns (0…1). */
+export interface Secondary {
+  /** Centre hue. */
+  hue: number;
+  /** Half-width of the hue range, 0…0.5 (0.5 = every hue). */
+  hueWidth: number;
+  satLo: number;
+  satHi: number;
+  lumLo: number;
+  lumHi: number;
+  /** Soft edge of every range, 0…1. */
+  softness: number;
+  /** Adjust everything except the range. */
+  invert?: boolean | undefined;
+  /** Hue rotation inside the range, −0.5…0.5 turns. */
+  hueShift: number;
+  /** Saturation gain inside the range, 0…2. */
+  saturation: number;
+  /** Lightness offset inside the range, −0.5…0.5. */
+  lightness: number;
+}
+export const NEW_SECONDARY: Secondary = {
+  hue: 1 / 3,
+  hueWidth: 0.06,
+  satLo: 0.15,
+  satHi: 1,
+  lumLo: 0,
+  lumHi: 1,
+  softness: 0.3,
+  hueShift: 0,
+  saturation: 1,
+  lightness: 0,
+};
+export const BASIC_FIELDS = [
+  "exposure",
+  "highlights",
+  "shadows",
+  "whites",
+  "blacks",
+  "vibrance",
+] as const;
+export type BasicField = (typeof BASIC_FIELDS)[number];
 
 const W0: Wheel = { x: 0, y: 0, master: 0 };
 export const NEUTRAL_GRADE: ColorGrade = {
@@ -95,21 +149,60 @@ export interface PrimaryParams {
   contrast: number;
   pivot: number;
   saturation: number;
+  /** Basic tone curve on luma, TONE_SIZE samples over 0…1; null when neutral. */
+  tone: Float32Array | null;
+  vibrance: number;
+}
+export const TONE_SIZE = 33;
+
+/**
+ * The basic tone controls as one monotone curve on luma: blacks and whites move the end points
+ * (clipping when pushed), shadows and highlights lift or lower the quarter and three-quarter
+ * points. Monotone cubic interpolation keeps it from ever reversing tones.
+ */
+export function toneCurve(g: Pick<ColorGrade, BasicField>): CurvePoints | null {
+  const b = g.blacks ?? 0,
+    w = g.whites ?? 0,
+    sh = g.shadows ?? 0,
+    hi = g.highlights ?? 0;
+  if (!b && !w && !sh && !hi) return null;
+  const pts: CurvePoints = [
+    b < 0 ? [-b * 0.15, 0] : [0, b * 0.15],
+    [0.25, 0.25 + sh * 0.12],
+    [0.75, 0.75 + hi * 0.12],
+    w > 0 ? [1 - w * 0.15, 1] : [1, 1 + w * 0.15],
+  ];
+  // Keep the points rising (raised blacks above lowered shadows, say), so tones never reverse.
+  for (let k = 1; k < pts.length; k++) pts[k]![1] = Math.max(pts[k]![1], pts[k - 1]![1]);
+  return pts;
+}
+
+export function toneTable(g: Pick<ColorGrade, BasicField>): Float32Array | null {
+  const pts = toneCurve(g);
+  if (!pts) return null;
+  const out = new Float32Array(TONE_SIZE);
+  for (let i = 0; i < TONE_SIZE; i++)
+    out[i] = Math.min(1, Math.max(0, evalCurve(pts, i / (TONE_SIZE - 1))));
+  return out;
 }
 
 /** Resolve the UI model into the numbers the shader uses. */
 export function primaryParams(g: ColorGrade): PrimaryParams {
   const t = g.temperature * 0.12;
   const n = g.tint * 0.1;
+  const ev = Math.pow(2, g.exposure ?? 0);
   return {
     lift: wheelRgb("lift", g.lift),
     gamma: wheelRgb("gamma", g.gamma).map((v) => Math.pow(2, v)) as Rgb,
     gain: wheelRgb("gain", g.gain).map((v) => Math.pow(2, v)) as Rgb,
     offset: wheelRgb("offset", g.offset),
-    wb: [1 + t + n * 0.5, 1 - n, 1 - t + n * 0.5],
+    // Exposure scales light linearly, like opening the iris, before everything else.
+    wb: [(1 + t + n * 0.5) * ev, (1 - n) * ev, (1 - t + n * 0.5) * ev],
     contrast: g.contrast,
     pivot: g.pivot,
     saturation: g.saturation,
+    tone: toneTable(g),
+    vibrance: g.vibrance ?? 0,
   };
 }
 
@@ -204,16 +297,21 @@ export function gradeActive(g: ColorGrade | undefined | null): boolean {
     g.tint !== 0 ||
     g.contrast !== 1 ||
     g.saturation !== 1 ||
+    BASIC_FIELDS.some((f) => !!g[f]) ||
+    secondaryActive(g.secondary) ||
     curvesActive(g.curves)
   );
 }
+/** A secondary changes the picture once its correction is away from neutral. */
+export const secondaryActive = (q: Secondary | undefined) =>
+  !!q && (q.hueShift !== 0 || q.saturation !== 1 || q.lightness !== 0);
 
 /**
  * Whether a grade is worth keeping on a clip: anything active, or a mask drawn ready for the
  * grade (a mask alone changes nothing on screen, so it never makes a clip "graded").
  */
 export const gradeKept = (g: ColorGrade | undefined | null): boolean =>
-  !!g && (gradeActive(g) || !!g.mask);
+  !!g && (gradeActive(g) || !!g.mask || !!g.secondary);
 
 // ---------- CPU reference (identical math to the shader) ----------
 export const LUMA: Rgb = [0.2126, 0.7152, 0.0722];
@@ -249,9 +347,71 @@ export function hsvToRgb([h, s, v]: Rgb): Rgb {
   return [f(5), f(3), f(1)];
 }
 
-/** Apply a primary grade + curves to one display-referred RGB value (0..1). */
-export function applyColorGrade(rgb: Rgb, p: PrimaryParams, table: Float32Array | null): Rgb {
+function toneAt(tone: Float32Array, x: number) {
+  const q = clamp01(x) * (TONE_SIZE - 1);
+  const i = Math.min(TONE_SIZE - 2, Math.floor(q));
+  return tone[i]! * (1 - (q - i)) + tone[i + 1]! * (q - i);
+}
+
+/** What the shader needs for an HSL secondary. */
+export interface SecondaryParams {
+  hue: number;
+  hueWidth: number;
+  hueSoft: number;
+  sat: [number, number];
+  lum: [number, number];
+  soft: number;
+  invert: boolean;
+  hueShift: number;
+  saturation: number;
+  lightness: number;
+}
+export function secondaryParams(q: Secondary): SecondaryParams {
+  return {
+    hue: q.hue,
+    hueWidth: q.hueWidth,
+    hueSoft: Math.max(1e-3, q.softness * 0.1),
+    sat: [q.satLo, q.satHi],
+    lum: [q.lumLo, q.lumHi],
+    soft: Math.max(1e-3, q.softness * 0.2),
+    invert: !!q.invert,
+    hueShift: q.hueShift,
+    saturation: q.saturation,
+    lightness: q.lightness,
+  };
+}
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+const band = (x: number, lo: number, hi: number, soft: number) =>
+  smoothstep(lo - soft, lo, x) * (1 - smoothstep(hi, hi + soft, x));
+/** How much of a (source) colour the qualifier selects, 0…1. Same math as the shader. */
+export function qualifierWeight(rgb: Rgb, q: SecondaryParams): number {
+  const c = rgb.map(clamp01) as Rgb;
+  const [h, s] = rgbToHsv(c);
+  const d = Math.abs(((((h - q.hue + 0.5) % 1) + 1) % 1) - 0.5);
+  const wh = q.hueWidth >= 0.5 ? 1 : 1 - smoothstep(q.hueWidth, q.hueWidth + q.hueSoft, d);
+  const w = wh * band(s, q.sat[0], q.sat[1], q.soft) * band(luma(c), q.lum[0], q.lum[1], q.soft);
+  return q.invert ? 1 - w : w;
+}
+
+/**
+ * Apply a primary grade + curves (and an HSL secondary, qualified on `rgb` itself) to one
+ * display-referred RGB value (0..1).
+ */
+export function applyColorGrade(
+  rgb: Rgb,
+  p: PrimaryParams,
+  table: Float32Array | null,
+  sec?: SecondaryParams | null,
+): Rgb {
   let c = rgb.map((v, i) => v * p.wb[i]! + p.offset[i]!) as Rgb;
+  if (p.tone) {
+    const l = clamp01(luma(c));
+    const d = toneAt(p.tone, l) - l;
+    c = c.map((v) => v + d) as Rgb;
+  }
   c = c.map((v, i) => {
     const lifted = v + p.lift[i]! * (1 - v);
     const gained = lifted * p.gain[i]!;
@@ -259,7 +419,10 @@ export function applyColorGrade(rgb: Rgb, p: PrimaryParams, table: Float32Array 
   }) as Rgb;
   c = c.map((v) => (v - p.pivot) * p.contrast + p.pivot) as Rgb;
   const l = luma(c);
-  c = c.map((v) => clamp01(l + p.saturation * (v - l))) as Rgb;
+  // Vibrance boosts (or cuts) muted colours more than saturated ones.
+  const chroma = clamp01(Math.max(...c) - Math.min(...c));
+  const k = p.saturation * Math.max(0, 1 + p.vibrance * (1 - chroma));
+  c = c.map((v) => clamp01(l + k * (v - l))) as Rgb;
   if (table) {
     // custom curves: master (Y) on all channels, then per channel
     c = c.map((v, i) => lerpTable(table, 1 + i, lerpTable(table, 0, v))) as Rgb;
@@ -272,6 +435,16 @@ export function applyColorGrade(rgb: Rgb, p: PrimaryParams, table: Float32Array 
     h = (((h + hueShift) % 1) + 1) % 1;
     s = clamp01(s * satHue * satLum);
     c = hsvToRgb([h, s, v]);
+  }
+  if (sec) {
+    const w = qualifierWeight(rgb, sec);
+    if (w > 0) {
+      const [h, s, v] = rgbToHsv(c.map(clamp01) as Rgb);
+      const a = hsvToRgb([(((h + sec.hueShift) % 1) + 1) % 1, clamp01(s * sec.saturation), v]).map(
+        (x) => clamp01(x + sec.lightness),
+      );
+      c = c.map((x, i) => x + (a[i]! - x) * w) as Rgb;
+    }
   }
   return c.map(clamp01) as Rgb;
 }
@@ -324,5 +497,38 @@ export function readColorGrade(x: unknown): ColorGrade | null {
   };
   const mask = readMask(o.mask);
   if (mask) g.mask = mask;
+  const exposure = num(o.exposure, 0, -3, 3);
+  if (exposure) g.exposure = exposure;
+  for (const f of BASIC_FIELDS) {
+    if (f === "exposure") continue;
+    const v = num(o[f], 0, -1, 1);
+    if (v) g[f] = v;
+  }
+  const secondary = readSecondary(o.secondary);
+  if (secondary) g.secondary = secondary;
   return gradeKept(g) ? g : null;
+}
+
+/** Normalise an untrusted HSL secondary; null when absent or malformed. */
+export function readSecondary(x: unknown): Secondary | null {
+  if (!x || typeof x !== "object") return null;
+  const o = x as Partial<Record<keyof Secondary, unknown>>;
+  if (typeof o.hue !== "number" || !Number.isFinite(o.hue)) return null;
+  const lo = (v: unknown, d: number) => num(v, d, 0, 1);
+  const satLo = lo(o.satLo, 0),
+    lumLo = lo(o.lumLo, 0);
+  const q: Secondary = {
+    hue: ((o.hue % 1) + 1) % 1,
+    hueWidth: num(o.hueWidth, NEW_SECONDARY.hueWidth, 0, 0.5),
+    satLo,
+    satHi: Math.max(satLo, lo(o.satHi, 1)),
+    lumLo,
+    lumHi: Math.max(lumLo, lo(o.lumHi, 1)),
+    softness: lo(o.softness, NEW_SECONDARY.softness),
+    hueShift: num(o.hueShift, 0, -0.5, 0.5),
+    saturation: num(o.saturation, 1, 0, 2),
+    lightness: num(o.lightness, 0, -0.5, 0.5),
+  };
+  if (o.invert === true) q.invert = true;
+  return q;
 }

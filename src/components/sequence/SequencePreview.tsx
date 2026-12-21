@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { addScopeSource, tapGradedFrame } from "@/lib/reelforge/grading/scopes";
+import { onMatteView } from "@/lib/reelforge/grading/job";
 import { type Sequence, totalFrames, dimensions, placement, end } from "@/lib/sequence/model";
 import { editMaskAt, maskAt, type GradeMask } from "@/lib/reelforge/grading/mask";
 import { MaskOverlay } from "@/components/reelforge/MaskOverlay";
@@ -209,6 +210,8 @@ export function SequencePreview({
   useEffect(() => {
     if (disabled) stopRef.current();
   }, [disabled]);
+  // Showing or hiding a secondary's matte changes the picture without editing the sequence.
+  useEffect(() => onMatteView(() => refreshRef.current()), []);
   // The program monitor is a scope source (exports never are).
   useEffect(
     () => (canvas.current ? addScopeSource(canvas.current, () => refreshRef.current()) : undefined),

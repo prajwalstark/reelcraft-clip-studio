@@ -3,7 +3,13 @@
 // filtering). The CPU reference in looks.ts is what the shader is tested against.
 import type { Look, LookTransform } from "./looks";
 import type { GradeMask } from "./mask";
-import { CURVE_ROWS, CURVE_SIZE, type PrimaryParams } from "./primaries";
+import {
+  CURVE_ROWS,
+  CURVE_SIZE,
+  TONE_SIZE,
+  type PrimaryParams,
+  type SecondaryParams,
+} from "./primaries";
 
 /** Everything one grading pass applies; any part may be absent. */
 export interface GradeJob {
@@ -14,6 +20,10 @@ export interface GradeJob {
   intensity?: number;
   /** Limits the primaries and curves (not the look) to part of the picture. */
   mask?: GradeMask | null;
+  /** HSL secondary: qualified on the clip's own colours, applied after the curves. */
+  secondary?: SecondaryParams | null;
+  /** Preview only: show the secondary's matte (white = selected) instead of the picture. */
+  matte?: boolean;
 }
 
 /** The clip's whole picture on the canvas, in canvas pixels (masks are placed relative to it). */
@@ -44,6 +54,9 @@ uniform vec3 pgain; uniform float pcon; uniform float ppiv; uniform float psat;
 uniform int hasCurves;
 uniform int hasMask; uniform vec2 vsize; uniform vec4 mrect; uniform vec4 mbox; uniform vec2 mrot;
 uniform float mfeather; uniform int mshape; uniform int minvert;
+uniform int hasTone; uniform float tone[${TONE_SIZE}]; uniform float pvib;
+uniform int hasSec; uniform vec3 qhue; uniform vec2 qsat; uniform vec2 qlum; uniform float qsoft;
+uniform int qinv; uniform vec3 sadj; uniform int matte;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 float tap(float u) { return (u * (size - 1.0) + 0.5) / size; }
 float crv(int row, float x) { return texture(curves, vec2((clamp(x, 0.0, 1.0) * 255.0 + 0.5) / 256.0, (float(row) + 0.5) / 7.0)).r; }
@@ -56,6 +69,14 @@ vec3 rgb2hsv(vec3 c) {
     h /= 6.0; if (h < 0.0) h += 1.0;
   }
   return vec3(h, mx > 1e-6 ? d / mx : 0.0, mx);
+}
+float toneAt(float x) {
+  float q = clamp(x, 0.0, 1.0) * ${TONE_SIZE - 1}.0;
+  int i = min(${TONE_SIZE - 2}, int(floor(q)));
+  return mix(tone[i], tone[i + 1], q - float(i));
+}
+float band(float x, float lo, float hi, float soft) {
+  return smoothstep(lo - soft, lo, x) * (1.0 - smoothstep(hi, hi + soft, x));
 }
 float hk(float n, vec3 hsv) { float k = mod(n + hsv.x * 6.0, 6.0); return hsv.z - hsv.z * hsv.y * max(0.0, min(min(k, 4.0 - k), 1.0)); }
 vec3 hsv2rgb(vec3 hsv) { return vec3(hk(5.0, hsv), hk(3.0, hsv), hk(1.0, hsv)); }
@@ -73,17 +94,32 @@ float maskWeight() {
     : 1.0 - smoothstep(max(0.0, 1.0 - mfeather), 1.0 + mfeather, dist);
   return minvert == 1 ? 1.0 - w : w;
 }
+// Same math as qualifierWeight() in primaries.ts. qhue: centre, half-width, softness (turns).
+float qualify(vec3 src) {
+  vec3 c = clamp(src, 0.0, 1.0);
+  vec3 hsv = rgb2hsv(c);
+  float d = abs(fract(hsv.x - qhue.x + 0.5) - 0.5);
+  float wh = qhue.y >= 0.5 ? 1.0 : 1.0 - smoothstep(qhue.y, qhue.y + qhue.z, d);
+  float w = wh * band(hsv.y, qsat.x, qsat.y, qsoft) * band(dot(c, LUMA), qlum.x, qlum.y, qsoft);
+  return qinv == 1 ? 1.0 - w : w;
+}
 void main() {
   vec4 s = texture(image, uv);
   vec3 c = s.rgb;
   vec3 ungraded = c;
   if (hasPrimary == 1) {
     c = c * wb + pofs;
+    if (hasTone == 1) {
+      float tl = clamp(dot(c, LUMA), 0.0, 1.0);
+      c += toneAt(tl) - tl;
+    }
     c = c + plift * (1.0 - c);
     c = pow(max(c * pgain, 0.0), 1.0 / pgamma);
     c = (c - ppiv) * pcon + ppiv;
     float l = dot(c, LUMA);
-    c = clamp(l + psat * (c - l), 0.0, 1.0);
+    float chroma = clamp(max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)), 0.0, 1.0);
+    float k = psat * max(0.0, 1.0 + pvib * (1.0 - chroma));
+    c = clamp(l + k * (c - l), 0.0, 1.0);
   }
   if (hasCurves == 1) {
     c = vec3(crv(1, crv(0, c.r)), crv(2, crv(0, c.g)), crv(3, crv(0, c.b)));
@@ -94,6 +130,17 @@ void main() {
     hsv.x = fract(hsv.x + shift + 1.0);
     hsv.y = clamp(hsv.y * satHue * satLum, 0.0, 1.0);
     c = hsv2rgb(hsv);
+  }
+  if (hasSec == 1) {
+    float w = qualify(ungraded);
+    if (matte == 1) {
+      color = vec4(vec3(hasMask == 1 ? w * maskWeight() : w), s.a);
+      return;
+    }
+    vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
+    hsv.x = fract(hsv.x + sadj.x + 1.0);
+    hsv.y = clamp(hsv.y * sadj.y, 0.0, 1.0);
+    c = mix(c, clamp(hsv2rgb(hsv) + sadj.z, 0.0, 1.0), w);
   }
   c = clamp(c, 0.0, 1.0);
   if (hasMask == 1) c = mix(ungraded, c, maskWeight());
@@ -213,6 +260,17 @@ export class LookRenderer {
       "mfeather",
       "mshape",
       "minvert",
+      "hasTone",
+      "tone",
+      "pvib",
+      "hasSec",
+      "qhue",
+      "qsat",
+      "qlum",
+      "qsoft",
+      "qinv",
+      "sadj",
+      "matte",
     ])
       this.u[n] = gl.getUniformLocation(program, n);
     gl.uniform1i(this.u["image"]!, 0);
@@ -382,6 +440,20 @@ export class LookRenderer {
       gl.uniform1f(this.u["pcon"]!, p.contrast);
       gl.uniform1f(this.u["ppiv"]!, p.pivot);
       gl.uniform1f(this.u["psat"]!, p.saturation);
+      gl.uniform1f(this.u["pvib"]!, p.vibrance);
+    }
+    gl.uniform1i(this.u["hasTone"]!, p?.tone ? 1 : 0);
+    if (p?.tone) gl.uniform1fv(this.u["tone"]!, p.tone);
+    const q = job.secondary;
+    gl.uniform1i(this.u["hasSec"]!, q ? 1 : 0);
+    gl.uniform1i(this.u["matte"]!, q && job.matte ? 1 : 0);
+    if (q) {
+      gl.uniform3f(this.u["qhue"]!, q.hue, q.hueWidth, q.hueSoft);
+      gl.uniform2f(this.u["qsat"]!, q.sat[0], q.sat[1]);
+      gl.uniform2f(this.u["qlum"]!, q.lum[0], q.lum[1]);
+      gl.uniform1f(this.u["qsoft"]!, q.soft);
+      gl.uniform1i(this.u["qinv"]!, q.invert ? 1 : 0);
+      gl.uniform3f(this.u["sadj"]!, q.hueShift, q.saturation, q.lightness);
     }
     // Mask (only with something for it to limit)
     const m = job.mask && (p || job.curves) ? job.mask : null;

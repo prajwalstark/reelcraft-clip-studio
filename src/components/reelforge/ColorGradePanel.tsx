@@ -1,3 +1,4 @@
+import { SecondaryControls } from "./SecondaryControls";
 import {
   useEffect,
   useMemo,
@@ -464,6 +465,67 @@ export function GradeControls({
         </div>
       </div>
 
+      <div className="space-y-1" role="group" aria-label="Basic correction">
+        <h4 className="text-[11px] font-semibold">Basic</h4>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+          <Slider
+            label="Exposure"
+            value={g.exposure ?? 0}
+            min={-3}
+            max={3}
+            step={0.05}
+            neutral={0}
+            format={(v) => `${v > 0 ? "+" : ""}${v.toFixed(2)} EV`}
+            onChange={(v) => set({ exposure: v })}
+          />
+          <Slider
+            label="Vibrance"
+            value={g.vibrance ?? 0}
+            min={-1}
+            max={1}
+            neutral={0}
+            format={signed}
+            onChange={(v) => set({ vibrance: v })}
+          />
+          <Slider
+            label="Highlights"
+            value={g.highlights ?? 0}
+            min={-1}
+            max={1}
+            neutral={0}
+            format={signed}
+            onChange={(v) => set({ highlights: v })}
+          />
+          <Slider
+            label="Shadows"
+            value={g.shadows ?? 0}
+            min={-1}
+            max={1}
+            neutral={0}
+            format={signed}
+            onChange={(v) => set({ shadows: v })}
+          />
+          <Slider
+            label="Whites"
+            value={g.whites ?? 0}
+            min={-1}
+            max={1}
+            neutral={0}
+            format={signed}
+            onChange={(v) => set({ whites: v })}
+          />
+          <Slider
+            label="Blacks"
+            value={g.blacks ?? 0}
+            min={-1}
+            max={1}
+            neutral={0}
+            format={signed}
+            onChange={(v) => set({ blacks: v })}
+          />
+        </div>
+      </div>
+
       <div className="grid grid-cols-2 gap-x-3 gap-y-4">
         <ColorWheel label="Lift" value={g.lift} onChange={setWheel("lift")} />
         <ColorWheel label="Gamma" value={g.gamma} onChange={setWheel("gamma")} />
@@ -572,15 +634,21 @@ export function GradeControls({
           Reset this curve
         </Button>
       </div>
+      <SecondaryControls
+        value={g.secondary}
+        onChange={(secondary) => set({ secondary })}
+        target={maskTarget}
+      />
       <p className="text-[10px] leading-relaxed text-muted-foreground">
-        Order: basic adjustments → wheels → curves (inside the mask, if any) → look. Preview and
-        export use the same GPU pass.
+        Order: basic → wheels → curves → HSL secondary (all inside the mask, if any) → look. Preview
+        and export use the same GPU pass.
       </p>
     </section>
   );
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+const signed = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}`;
 
 /** The playhead as the mask sees it: source seconds (null when it's outside the clip). */
 export interface MaskClock {

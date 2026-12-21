@@ -213,7 +213,7 @@ function Preview() {
         if (Math.abs(s.rt.time - v.currentTime) > 0.03) setRt({ time: v.currentTime });
       }
       const ctx = c.getContext("2d");
-      if (ctx) drawFrame(ctx, v, c.width, c.height, cl.framing, s.project.burnIn ? s.project.captions : null, s.project.captionStyle, v.currentTime, cl);
+      if (ctx) drawFrame(ctx, v, c.width, c.height, cl.framing, s.project.burnIn ? s.project.captions : null, s.project.captionStyle, v.currentTime, cl, true);
       if (maskEditTarget() === cl.id && v.videoWidth) {
         const l = pictureLayout(
           v.videoWidth,

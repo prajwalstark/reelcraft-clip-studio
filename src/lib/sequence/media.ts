@@ -379,7 +379,7 @@ export class MediaSession {
       };
       const v = pl.visible;
       // Source time of this frame, for an animated grading mask.
-      const job = gradeJobFor(c, c.sourceIn + (frame - c.start) / s.fps);
+      const job = gradeJobFor(c, c.sourceIn + (frame - c.start) / s.fps, !sequential);
       const renderer = job ? lookRenderer() : null;
       let picture: CanvasImageSource = image;
       const key = c.title ? undefined : c.key;
