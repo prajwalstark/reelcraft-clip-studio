@@ -313,6 +313,42 @@ Verified in Chromium on three colour-bar clips: clip 1 styled (50 % scale, 15° 
 
 Verified in Chromium with the real Fast model on a 31-second spoken clip on V1: it added 12 captions on V3 in 14 s ("Welcome to RealForge." / "Today we are turning one long" / …), each with one spoken time per word; at 5.0 s the monitor showed "Today we are" — the caption that starts at 4.37 s revealing its words as they're said. Undo removed all 12 in one step and Redo restored them; running it again (8 s with the model loaded) replaced them, leaving 12; and Apply this style to all captions turned every caption amber. Unit tests cover cue→clip conversion (frames, no overlaps, range clipping), replacing, the clip limit, locked/audio tracks, wrapping for portrait frames, spoken-reveal timing and save/load.
 
+## Playback keys in Sequence Studio
+
+Sequence Studio plays and moves around the timeline from the keyboard, as professional editors do. The keys work anywhere except while typing in a text field.
+
+| Key | Action |
+|---|---|
+| **L** | Play forward. Each further press doubles the speed: 1×, 2×, 4×, 8×. |
+| **J** | Play backward, doubling the same way: 1×, 2×, 4×, 8×. |
+| **K** | Stop. |
+| **K** + tap **J** / **L** | Step one frame back / forward. |
+| **K** + hold **J** / **L** | Play at ¼ speed backward / forward until you let go. |
+| **Space** | Play or pause at normal speed (also while the playhead slider has focus). |
+| **←** / **→** | One frame back / forward. With **Shift**, one second. |
+| **↑** / **↓** | The previous / next edit point: a clip's start or end on any track, or the sequence start. |
+| **Home** / **End** | The first / last frame. |
+
+- **Speeds:** from one direction, the other key starts again at 1×. A held key's auto-repeat is ignored, so holding L doesn't keep doubling the speed. Changing speed while playing carries on from the same moment without preparing the sound again. Pressing J or L again while the sound is being prepared just changes the speed it starts at.
+- **Sound:** you hear the mix from ½× to 4× in either direction, pitched like tape, and backward it plays reversed. At ¼× and 8× playback is silent. Backward playback stops on the first frame and forward playback on the last. The program monitor shows the speed (for example "▶▶ 2×") whenever it isn't normal.
+- **Source monitor:** while it has focus (it's outlined and lists the keys), J, K, L and ← / → act on the source instead.
+  - Forward uses the media's own playback rate, with its sound at up to 4× and silent at ¼× and 8×.
+  - Browsers can't play media backward, so J steps the picture back on every screen refresh, silently.
+  - ← / → step one frame of the sequence's frame rate, replacing the media controls' own fraction-of-a-second jumps.
+  - The media's own play and pause buttons take over from the shuttle.
+
+Verified in Chromium with two 20 s test-pattern clips on V1 and an 8 s tone on A1 (30 fps), measuring the playhead over time:
+- **Forward:** L played at 1.00×, and a second L at 1.99×. Holding L (one press plus auto-repeats) went to 4× (3.91× measured), not 8×. One more L gave 8× (7.72×, as fast as frames decoded), and K stopped dead.
+- **Backward:** J played at −1.01× and −2.00×, and L from there went back to +0.96×.
+- **Frame steps and slow motion:** K + two taps of L moved 300 → 302, and K + J back to 301. K + holding L played at 0.25× and stopped when L was let go.
+- **Ends:** J from frame 20 at 2× stopped on frame 0. L from frame 1150 stopped on frame 1199.
+- **Sound:** an instrumented audio node showed the forward mix starting at the playhead (5.000 s from frame 150) at rates 1, 2 and 4, and nothing at 8× or ¼×. Backward used the reversed copy, starting at the mirrored position (19.967 s for frame 600 of 40 s).
+- **Space:** from the playhead slider it played at 0.99× and paused again.
+- **Navigation:** → / ← gave 101, 102, 101, and Shift+→ 131. ↓ went to the tone's end at 240 then the cut at 600, ↑ back to 240, and End / Home to 1199 / 0.
+- **Source monitor:** L played the source at 1×. Three more presses gave 8×, muted with a "▶▶ 8×" readout. J ran it back about a second in a second, and K stopped it. → stepped exactly 1/30 s, and the timeline playhead didn't move.
+
+Unit tests cover the speed sequence (doubling, the limit, switching direction, from slow motion), when sound is heard, the readouts, the time-to-frame mapping both ways (stopping at either end, and the frame shown first going backward), reversing samples, and edit points across tracks.
+
 ## Markers in Sequence Studio
 
 Markers label the structure of an edit (chapters, beats, music hits, sections to rework) with a name, a colour and, if you want, a length. Notes are review to-dos you tick off; markers stay.
@@ -341,7 +377,7 @@ Unit tests cover numbering and colours, the limits, editing, the point and range
 
 Choose a source in the media bin to load it in the **Source** monitor, then mark the part you want and where it goes:
 
-- **Source marks:** play or scrub the source and press **Mark in** / **Mark out** (or **I** / **O** while the Source monitor has focus; it's outlined and says "I / O mark here"). The Out includes the frame showing. A bar and a readout show the marked range, and **Clear** (Alt+X) removes the marks. Each source keeps its own marks. Stills have none: their length comes from the timeline (5 s by default).
+- **Source marks:** play or scrub the source and press **Mark in** / **Mark out** (or **I** / **O** while the Source monitor has focus; it's outlined and says which keys act there). The Out includes the frame showing. A bar and a readout show the marked range, and **Clear** (Alt+X) removes the marks. Each source keeps its own marks. Stills have none: their length comes from the timeline (5 s by default).
 - **Timeline marks:** **Mark in** / **Mark out** in the timeline toolbar (or **I** / **O** elsewhere) mark the playhead. **Mark clip** (X) marks the selected clip's span and **Clear marks** (Alt+X) removes them. The marked range is shaded on the ruler.
 - **Targets:** **Video to** (V1–V3) and **Audio to** (A1–A3) in the Source monitor choose the track. Video files and images go on the video target with their sound, and audio files on the audio target.
 - **Overwrite** (.) puts the clip on the target track, replacing whatever is there for its length. Clips are trimmed or split at the edges and nothing else moves.
