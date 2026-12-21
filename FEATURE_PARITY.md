@@ -12,7 +12,7 @@ Reference: [storytold/filmcraft](https://github.com/storytold/filmcraft). This a
 | Colour wheels & curves | Resolve-style Lift / Gamma / Gain / Offset wheels with master sliders, temperature, tint, contrast with pivot, saturation; Custom (Y/R/G/B), Hue vs Hue, Hue vs Sat and Luma vs Sat curves; apply to all clips, reset, undo; same GPU pass as preview and export |
 | Scopes | Waveform (luma), RGB parade, vectorscope (Rec.709 targets, skin-tone line) and histogram with crushed/clipped readout, measured from the graded video before titles and captions |
 | Looks (LUT & CDL) | Import `.cube` (1D/3D), `.3dl` and ASC CDL (`.cdl`/`.cc`/`.ccc`) — e.g. from DaVinci Resolve or Premiere Pro; per-clip look with intensity, apply to all clips, a looks library kept in this browser; GPU (WebGL2) grading of the video area only, identical in preview and export |
-| Audio | Per-clip volume, mute, fade in/out; fades measured in output seconds and scaled to fit short clips. Sequence Studio adds loudness metering and normalization ([below](#loudness-in-sequence-studio)) |
+| Audio | Per-clip volume, mute, fade in/out; fades measured in output seconds and scaled to fit short clips. Sequence Studio adds clip audio effects ([EQ, gate, compressor](#audio-effects-in-sequence-studio)) and loudness metering and normalization ([below](#loudness-in-sequence-studio)) |
 | Speed | 0.5×, 1×, 1.5×, 2×; playback and export use the same speed; output duration and SRT timings adjust |
 | Titles | One timed text overlay per clip, position, size, color and background; suitable for titles/lower thirds |
 | Captions | Manual timed cues, SRT/VTT import, style controls, burn-in toggle, speed-adjusted clip-relative SRT download |
@@ -295,10 +295,10 @@ Verified in Chromium with the real Accurate model on a generated 24.8 s talking 
 
 In Sequence Studio, **Copy attributes** (top of the clip inspector, or **Ctrl/⌘+C** with the timeline or monitor focused) copies the selected clip's settings. Select the clips to change — click one, **Ctrl/⌘/Shift-click** to add more (dashed outline) — and choose **Paste attributes…** (or **Ctrl/⌘+Alt+V**):
 
-- **Settings:** Position, scale & rotation · Crop · Opacity · Fit · Fade in & out · Volume · Colour wheels & curves · Look · Blur, sharpen & vignette · Blend mode · Green / blue screen key · Title style (font, size, colours, outline, box — never the words) · Title animation. Keyframes come with their properties and replace the target's keyframes for those properties (a property that isn't animated on the copied clip becomes static). Your ticks are remembered.
+- **Settings:** Position, scale & rotation · Crop · Opacity · Fit · Fade in & out · Volume · Audio effects · Colour wheels & curves · Look · Blur, sharpen & vignette · Blend mode · Green / blue screen key · Title style (font, size, colours, outline, box — never the words) · Title animation. Keyframes come with their properties and replace the target's keyframes for those properties (a property that isn't animated on the copied clip becomes static). Your ticks are remembered.
 - **Paste to:** the selected clips, every other clip on the copied clip's track, or every video-track clip.
 - **Stretch keyframes to each clip's length** maps the copied clip's animation onto each target's duration; otherwise keyframes keep their frame timing. If the frame rate changed since copying, keyframes and fades are re-timed.
-- Each clip takes only what suits it (an audio clip takes fades and volume, a title takes title style but not a grade); clips on locked tracks and the copied clip itself are skipped, and a message says how many were pasted and skipped. The whole paste is one undo step. The copy is a snapshot, so it still works after the original is edited or deleted. Ctrl/⌘+C inside a text field (or with text selected) is ordinary copy.
+- Each clip takes only what suits it (an audio clip takes fades, volume and audio effects, a title takes title style but not a grade); clips on locked tracks and the copied clip itself are skipped, and a message says how many were pasted and skipped. The whole paste is one undo step. The copy is a snapshot, so it still works after the original is edited or deleted. Ctrl/⌘+C inside a text field (or with text selected) is ordinary copy.
 
 Verified in Chromium on three colour-bar clips: clip 1 styled (50 % scale, 15° rotation, X keyed 30 % → 70 %, saturation 0, opacity 70 %) and copied with Ctrl+C; clips 2 and 3 selected with click and Shift-click; Ctrl+Alt+V with Opacity unticked pasted to both — each got the scale, rotation, identical X keyframes and grade while keeping 100 % opacity — and 30 frames into each clip the three pictures measured the same box and were fully grey. One Undo reverted both. Unit tests cover each group, keyframe replacement and stretching, frame-rate changes, titles, audio and locked clips, and the dialog's targets and choices.
 
@@ -416,6 +416,38 @@ Select a video or image clip in Sequence Studio and open **Colour** in the inspe
 - Preview and export share the compositor, so exports match the monitor. An export with a clip whose look is missing (or no WebGL2) stops with a message naming the clip instead of dropping the grade. Grades are saved in the sequence and in `.reelseq.json`; malformed values are clamped or dropped on load.
 
 Verified in Chromium with bars on V1 and footage at half size on V2: desaturating V2 left every pixel outside its box unchanged (0.00/255) and made V2 fully grey (chroma 0.00); at 50 % opacity the result matched an exact 50/50 mix of grey V2 over the bars within 0.26/255, so the grade did not leak onto V1. A 720p export's first frame matched the monitor within 2.45/255 mean, the grade survived a reload, and the scopes filled while paused and showed the final value after a burst of slider edits.
+
+## Audio effects in Sequence Studio
+
+Select a clip with sound (on an audio track, or a video with its sound) and use **Audio effects** in the inspector, under Volume:
+
+- **Presets:**
+  - **Voice clarity:** low cut, presence lift and gentle compression.
+  - **Podcast voice:** the same plus a noise gate and firmer compression.
+  - **Reduce rumble:** a 100 Hz low cut.
+  - **Telephone:** band-limited to 300 Hz–3.4 kHz.
+  - **Music bed under voice:** a dip around 2.5 kHz so speech sits on top.
+
+  A preset fills in all the settings, which you can then adjust.
+- **EQ** (with its frequency response drawn above the controls):
+  - **Low cut** (Off, or 20–500 Hz) and **High cut** (1–20 kHz, or Off), 12 dB/octave.
+  - **Low** and **High** shelves at 100 Hz and 10 kHz.
+  - A **Mid** band with its own frequency (100 Hz–10 kHz) and width (Q).
+  - Gains are ±18 dB.
+- **Noise gate** turns the clip down by **Reduction** whenever it falls below **Threshold**, to hush room noise between phrases. **Attack** and **Release** set how fast it opens and closes. **Hold** keeps it open a moment after the sound stops, and it closes 3 dB below the threshold so it doesn't chatter.
+- **Compressor** evens out levels with a 6 dB soft knee: **Threshold**, **Ratio** (1–20:1), **Attack**, **Release** and **Makeup** gain. A line under it says where a full-scale peak ends up.
+- **Bypass** hears the clip without its effects and keeps the settings. **Remove all** clears them. Unticking a module removes it; Undo brings it back.
+- **Order:** EQ, then gate, then compressor, on the clip's own sound before its volume, keyframes, fades and crossfades. The gate and compressor treat both channels together, so the stereo image holds.
+- Preview, Loudness and export all use the same mix. Changing an effect stops playback (as other edits do); press Play to hear it.
+- Effects are saved and validated with the project (values clamped to their ranges). **Split** keeps them on both halves, and the gate and compressor start fresh at a cut. **Paste attributes** has an **Audio effects** group. The Premiere/Resolve XML export lists clips that have them, since they don't carry over.
+
+Verified in Chromium on a 7 s stereo WAV (3 s of 50 Hz rumble under a 1 kHz tone, 1 s of near-silence, 3 s of loud tone):
+- **Settings:** applying **Podcast voice**, then setting Mid to −4 dB and the compressor threshold to −24 dBFS, stored exactly those values.
+- **In the app:** the Loudness panel measured −15.5 LUFS, −2.7 dBTP and 6.9 LU. The same settings run offline gave exactly those figures. With **Bypass** on, it read the untouched −6.7 LUFS.
+- **Export:** in half-second windows, the exported file matched the offline processing within 0.05 dB. The exception was the gated near-silence at −75 dB, where the encoder's noise floor added 0.35 dB.
+- **Editing:** unticking the gate, **Remove all**, Undo and a reload all kept the right settings.
+
+Unit tests cover each filter's response against the cookbook formulas, real samples filtered by the predicted amount, the compressor's knee and its gain reduction, the gate opening, holding, closing and reopening, stereo linking, when effects count as active, validation and clamping, only clips with sound keeping effects, pasting, the loudness staleness check and the XML note.
 
 ## Loudness in Sequence Studio
 

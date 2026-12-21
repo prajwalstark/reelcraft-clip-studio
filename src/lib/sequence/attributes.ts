@@ -11,6 +11,7 @@ export type AttrGroup =
   | "fit"
   | "fades"
   | "volume"
+  | "audioFx"
   | "grade"
   | "look"
   | "effects"
@@ -66,6 +67,13 @@ export const GROUPS: {
     label: "Volume",
     hint: "with keyframes",
     props: ["volume"],
+    fits: (c, s) => media(c) && assetOf(s, c).hasAudio,
+  },
+  {
+    id: "audioFx",
+    label: "Audio effects",
+    hint: "EQ, noise gate & compressor",
+    props: [],
     fits: (c, s) => media(c) && assetOf(s, c).hasAudio,
   },
   {
@@ -162,6 +170,7 @@ export function attributesPatch(
       patch.colorGrade = from.colorGrade ? structuredClone(from.colorGrade) : undefined;
     if (id === "look") patch.grade = from.grade ? { ...from.grade } : undefined;
     if (id === "blend") patch.blend = from.blend;
+    if (id === "audioFx") patch.audioFx = from.audioFx ? structuredClone(from.audioFx) : undefined;
     if (id === "key") patch.key = from.key ? { ...from.key } : undefined;
     if (to.title && from.title) {
       if (id === "titleStyle")

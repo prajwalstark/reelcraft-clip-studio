@@ -40,6 +40,7 @@ import {
 import { type Look, transitionLook } from "./transitions";
 import { audible, propAt } from "./keyframes";
 import { gainFactor } from "./loudness";
+import { fxActive, processAudioFx } from "./audiofx";
 import { ensureFont, renderTitle, titleAnimAt } from "./titles";
 export type Files = Map<string, File>;
 export const RATE = 48000;
@@ -173,28 +174,35 @@ export function mixSignature(s: Sequence) {
         c.fadeIn,
         c.fadeOut,
         c.keys?.volume,
+        c.audioFx,
         c.transition,
         s.items.find((x) => x.transition?.from === c.id)?.transition?.frames,
       ]),
   ]);
 }
-/** Stereo mix at exact sequence timestamps. Mono is duplicated; multichannel sources use their first two channels. */
+/**
+ * Stereo mix at exact sequence timestamps. Mono is duplicated; multichannel sources use their
+ * first two channels. With `local`, `out` holds just this clip from sample `local.offset`,
+ * at unity gain (for its effects, before the volume and fades are applied).
+ */
 export function mixPacket(
   out: Float32Array[],
   packet: WrappedAudioBuffer,
   s: Sequence,
   c: Item,
   origin: number,
+  local?: { offset: number },
 ) {
+  const offset = local?.offset ?? 0;
   const sourceStart = origin + c.sourceIn,
     timelineStart = c.start / s.fps;
   const first = Math.max(
-    0,
+    offset,
     Math.ceil(timelineStart * RATE),
     Math.ceil((timelineStart + packet.timestamp - sourceStart) * RATE),
   );
   const last = Math.min(
-    out[0]!.length,
+    offset + out[0]!.length,
     Math.ceil((end(c) / s.fps) * RATE),
     Math.ceil((timelineStart + packet.timestamp + packet.duration - sourceStart) * RATE),
   );
@@ -208,10 +216,11 @@ export function mixPacket(
     const i = Math.max(0, Math.floor(p)),
       f = p - i;
     if (i >= packet.buffer.length) continue;
-    const gain = gainAt((n / RATE) * s.fps);
+    const gain = local ? 1 : gainAt((n / RATE) * s.fps);
     for (let ch = 0; ch < out.length; ch++) {
       const data = channels[ch]!;
-      out[ch]![n]! += (data[i]! * (1 - f) + data[Math.min(i + 1, data.length - 1)]! * f) * gain;
+      out[ch]![n - offset]! +=
+        (data[i]! * (1 - f) + data[Math.min(i + 1, data.length - 1)]! * f) * gain;
     }
   }
 }
@@ -628,14 +637,28 @@ export class MediaSession {
         a.origin + c.sourceIn,
         a.origin + c.sourceIn + c.frames / this.s.fps,
       );
+      // A clip with effects is gathered on its own, processed, then mixed in with its volume.
+      const fx = fxActive(c.audioFx) ? c.audioFx : null;
+      const first = Math.ceil((c.start / this.s.fps) * RATE),
+        last = Math.min(length, Math.ceil((end(c) / this.s.fps) * RATE)),
+        clip = fx ? [0, 1].map(() => new Float32Array(Math.max(0, last - first))) : null;
       try {
         while (true) {
           const next = await bounded(iterator.next(), this.signal);
           if (next.done) break;
-          mixPacket(out, next.value, this.s, c, a.origin);
+          if (clip) mixPacket(clip, next.value, this.s, c, a.origin, { offset: first });
+          else mixPacket(out, next.value, this.s, c, a.origin);
         }
       } finally {
         void iterator.return().catch(() => {});
+      }
+      if (fx && clip) {
+        processAudioFx(clip, fx, RATE);
+        const gainAt = levelAt(this.s, c, true);
+        for (let n = first; n < last; n++) {
+          const gain = gainAt((n / RATE) * this.s.fps);
+          if (gain) for (let ch = 0; ch < 2; ch++) out[ch]![n]! += clip[ch]![n - first]! * gain;
+        }
       }
       progress((index + 1) / clips.length);
     }

@@ -8,6 +8,7 @@ import { type Edge, type TransitionKind, readTransitionStyle } from "./transitio
 import { type BlendMode, type ChromaKey, readBlend, readKey } from "./compositing";
 import { EFFECTS } from "./effects";
 import { MAX_OUTPUT_GAIN } from "./loudness";
+import { type AudioFx, readAudioFx } from "./audiofx";
 import {
   MAX_CROP,
   type Keyframes,
@@ -80,6 +81,8 @@ export interface Item {
   blend?: BlendMode | undefined;
   /** Chroma key (green / blue screen): this colour becomes transparent. */
   key?: ChromaKey | undefined;
+  /** EQ, noise gate and compressor on the clip's sound (clips with audio only). */
+  audioFx?: AudioFx | undefined;
 }
 /** Optional transform fields, all 0 by default. */
 export const EXTRA_TRANSFORM = [
@@ -327,6 +330,9 @@ export function patchItem(s: Sequence, itemId: string, patch: Partial<Item>): Se
     if (!c[f]) delete c[f];
   }
   for (const f of EXTRA_TRANSFORM) if (!c[f]) delete c[f];
+  const fx = a.hasAudio ? readAudioFx(c.audioFx) : undefined;
+  if (fx) c.audioFx = fx;
+  else delete c.audioFx;
   c.keys = normalizeKeys(c.keys);
   if (!c.keys) delete c.keys;
   return cleanTransitions({ ...s, items: s.items.map((x) => (x.id === itemId ? c : x)) });
@@ -769,6 +775,7 @@ export function parseSequence(value: unknown): Sequence {
       transition: tr,
       blend: _b,
       key: _key,
+      audioFx: _fx,
       ...rest
     } = c;
     const keys = readKeyframes(c.keys);
@@ -784,6 +791,10 @@ export function parseSequence(value: unknown): Sequence {
       // Blend modes and keys are validated; unknown or malformed ones are dropped.
       ...(readBlend(c.blend) ? { blend: readBlend(c.blend) } : {}),
       ...(readKey(c.key) && !c.title ? { key: readKey(c.key) } : {}),
+      // Audio effects are validated (ranges clamped); only clips with sound keep them.
+      ...(!c.title && assetOf(s, c)?.hasAudio && readAudioFx(c.audioFx)
+        ? { audioFx: readAudioFx(c.audioFx) }
+        : {}),
     };
   });
   const notes = readNotes(s.notes);

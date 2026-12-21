@@ -58,6 +58,7 @@ import {
 import { SequencePreview } from "./SequencePreview";
 import { TitleControls } from "./TitleControls";
 import { CompositingControls } from "./CompositingControls";
+import { AudioFxControls } from "./AudioFxControls";
 import { TransitionControls } from "./TransitionControls";
 import { transitionLabel } from "@/lib/sequence/transitions";
 import { AutoCaptionPanel } from "./AutoCaptionPanel";
@@ -1273,6 +1274,9 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                   onPatch={patch}
                   onSeek={seek}
                 />
+              )}
+              {!clip.title && assetOf(sequence, clip).hasAudio && (
+                <AudioFxControls clip={clip} commit={commit} />
               )}
               {videoTrack(clip.track) && (
                 <>
