@@ -108,6 +108,17 @@ import {
   slipRange,
   trimEdge,
 } from "@/lib/sequence/trim";
+import {
+  extractRange,
+  insertEdit,
+  liftRange,
+  markClip,
+  overwriteEdit,
+  planEdit,
+  setSequenceMarks,
+  setSourceMarks,
+  setTarget,
+} from "@/lib/sequence/threepoint";
 import "./sequence.css";
 const STORAGE = "reelcraft-sequence-v1";
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -267,15 +278,39 @@ function Source({
   asset,
   file,
   active,
+  fps,
+  timeRef,
+  targets,
+  disabled,
+  onMark,
+  onEdit,
+  onTarget,
 }: {
   active: boolean;
   asset: Asset | undefined;
   file: File | undefined;
+  fps: number;
+  /** Lets the studio read the source position (for the I / O keys). */
+  timeRef: { current: () => number | null };
+  targets: { video: TrackId; audio: TrackId };
+  disabled: boolean;
+  onMark: (which: "in" | "out" | "clear") => void;
+  onEdit: (kind: "insert" | "overwrite") => void;
+  onTarget: (track: TrackId) => void;
 }) {
   const media = useRef<HTMLMediaElement | null>(null);
   useEffect(() => {
     if (!active) media.current?.pause();
   }, [active]);
+  useEffect(() => {
+    timeRef.current = () => (media.current ? media.current.currentTime : null);
+  }, [timeRef]);
+  const clock = (sec: number) => timecode(Math.round(sec * fps), fps);
+  const marked = asset && (asset.markIn !== undefined || asset.markOut !== undefined);
+  const range =
+    asset && (asset.kind === "video" || asset.kind === "audio")
+      ? [asset.markIn ?? 0, asset.markOut ?? asset.duration]
+      : null;
   const [url, setUrl] = useState("");
   useEffect(() => {
     if (!file) {
@@ -319,6 +354,97 @@ function Source({
             {asset.kind === "image" ? "Still image" : `${asset.duration.toFixed(2)} s`}
             {asset.hasAudio ? " · audio included" : ""}
           </small>
+          {range && (
+            <>
+              <div
+                className="seq-source-range"
+                role="img"
+                aria-label={`Marked ${clock(range[0]!)} to ${clock(range[1]!)}`}
+              >
+                <i
+                  style={{
+                    left: `${(range[0]! / asset.duration) * 100}%`,
+                    width: `${((range[1]! - range[0]!) / asset.duration) * 100}%`,
+                  }}
+                />
+              </div>
+              <div className="seq-actions seq-source-marks" role="group" aria-label="Source marks">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  title="Mark In at the source position (I)"
+                  onClick={() => onMark("in")}
+                >
+                  Mark in
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  title="Mark Out at the source position (O)"
+                  onClick={() => onMark("out")}
+                >
+                  Mark out
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled || !marked}
+                  title="Clear the source In and Out (Alt+X)"
+                  onClick={() => onMark("clear")}
+                >
+                  Clear
+                </button>
+              </div>
+              <small aria-live="polite">
+                {marked
+                  ? `In ${clock(range[0]!)} · Out ${clock(Math.max(range[0]!, range[1]! - 1 / fps))} · ${(range[1]! - range[0]!).toFixed(2)} s`
+                  : "No marks: the whole source is used."}
+              </small>
+            </>
+          )}
+          <div className="seq-source-edit" role="group" aria-label="Three-point edit">
+            <label>
+              Video to
+              <select
+                aria-label="Video target track"
+                value={targets.video}
+                disabled={disabled}
+                onChange={(e) => onTarget(e.target.value as TrackId)}
+              >
+                {(["V1", "V2", "V3"] as const).map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Audio to
+              <select
+                aria-label="Audio target track"
+                value={targets.audio}
+                disabled={disabled}
+                onChange={(e) => onTarget(e.target.value as TrackId)}
+              >
+                {(["A1", "A2", "A3"] as const).map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={disabled}
+              title="Insert at the timeline In (or playhead), moving later clips on unlocked tracks (,)"
+              onClick={() => onEdit("insert")}
+            >
+              Insert
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              title="Overwrite at the timeline In (or playhead), replacing what's on the target track (.)"
+              onClick={() => onEdit("overwrite")}
+            >
+              Overwrite
+            </button>
+          </div>
         </>
       ) : (
         <p className="seq-subtle">Select a media file to inspect it.</p>
@@ -611,6 +737,74 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       description: "Select other clips, then Paste attributes (Ctrl/⌘+Alt+V).",
     });
   };
+  // Three-point editing: source marks come from the Source monitor's position, timeline marks
+  // from the playhead.
+  const sourceTime = useRef<() => number | null>(() => null);
+  const markSource = (which: "in" | "out") => {
+    const a = sourceAsset;
+    if (!a) {
+      toast.message("Choose a source in the media bin first.");
+      return;
+    }
+    if (a.kind === "image") {
+      toast.message("Stills have no In and Out: their length comes from the timeline marks.");
+      return;
+    }
+    const t = sourceTime.current();
+    if (t === null) {
+      toast.message("Relink the source to mark it.");
+      return;
+    }
+    commit((s) =>
+      setSourceMarks(
+        s,
+        a.id,
+        which === "in" ? { markIn: t } : { markOut: Math.min(a.duration, t + 1 / s.fps) }, // the frame showing is included
+      ),
+    );
+  };
+  const markTimeline = (which: "in" | "out") =>
+    commit((s) => setSequenceMarks(s, which === "in" ? { markIn: frame } : { markOut: frame }));
+  const clearMarks = (inSource: boolean) =>
+    commit((s) =>
+      inSource && sourceAsset
+        ? setSourceMarks(s, sourceAsset.id, { markIn: null, markOut: null })
+        : setSequenceMarks(s, { markIn: null, markOut: null }),
+    );
+  const threePoint = (kind: "insert" | "overwrite") => {
+    const a = sourceAsset;
+    if (!a) {
+      toast.error("Choose a source in the media bin first.");
+      return;
+    }
+    let plan: ReturnType<typeof planEdit> | undefined;
+    const changed = commit((s) => {
+      plan = planEdit(s, a.id, frame);
+      const next = kind === "insert" ? insertEdit(s, plan) : overwriteEdit(s, plan);
+      return setSequenceMarks(next, { markIn: null, markOut: null });
+    });
+    if (!changed || !plan) return;
+    const added = seqRef.current.items.at(-1);
+    if (added) {
+      setSelected(added.id);
+      setAlso([]);
+    }
+    seek(plan.start + plan.frames);
+    toast.success(
+      `${kind === "insert" ? "Inserted" : "Overwrote with"} ${(plan.frames / sequence.fps).toFixed(2)} s of ${a.name} on ${plan.track} at ${timecode(plan.start, sequence.fps)}.`,
+      plan.notes.length
+        ? { description: plan.notes.map((n) => n[0]!.toUpperCase() + n.slice(1)).join(". ") + "." }
+        : undefined,
+    );
+  };
+  const liftOrExtract = (extract: boolean) => {
+    if (
+      commit((s) => (extract ? extractRange(s) : liftRange(s))) &&
+      extract &&
+      sequence.markIn !== undefined
+    )
+      seek(sequence.markIn);
+  };
   /** Q / W ripple-trim the selected clip's start / end to the playhead; E extends to it. */
   const trimToPlayhead = (c: Item, which: "q" | "w" | "e") => {
     const changed = commit((s) =>
@@ -743,6 +937,10 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     note: () => {},
     tool: (_: TrimTool) => {},
     trimTo: (_: "q" | "w" | "e") => {},
+    mark: (_which: "in" | "out", _inSource: boolean) => {},
+    markClip: () => {},
+    clearMarks: (_inSource: boolean) => {},
+    edit: (_: "insert" | "overwrite" | "lift" | "extract") => {},
   });
   keyRef.current = {
     copy: () => clip && copyAttributes(clip),
@@ -756,6 +954,22 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         return;
       }
       trimToPlayhead(clip, which);
+    },
+    mark: (which, inSource) => {
+      if (busy) return;
+      if (inSource) markSource(which);
+      else markTimeline(which);
+    },
+    markClip: () => {
+      if (busy) return;
+      if (!clip) toast.message("Select a clip first.");
+      else commit((s) => markClip(s, clip.id));
+    },
+    clearMarks: (inSource) => !busy && clearMarks(inSource),
+    edit: (kind) => {
+      if (busy) return;
+      if (kind === "lift" || kind === "extract") liftOrExtract(kind === "extract");
+      else threePoint(kind);
     },
   };
   useEffect(() => {
@@ -785,6 +999,34 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           keyRef.current.trimTo(e.code === "KeyQ" ? "q" : e.code === "KeyW" ? "w" : "e");
           return;
         }
+        // I / O mark the Source monitor when it has focus, otherwise the timeline.
+        const inSource = !!t?.closest(".seq-source");
+        if (e.code === "KeyI" || e.code === "KeyO") {
+          e.preventDefault();
+          keyRef.current.mark(e.code === "KeyI" ? "in" : "out", inSource);
+          return;
+        }
+        const edits: Record<string, "insert" | "overwrite" | "lift" | "extract"> = {
+          Comma: "insert",
+          Period: "overwrite",
+          Semicolon: "lift",
+          Quote: "extract",
+        };
+        if (edits[e.code]) {
+          e.preventDefault();
+          keyRef.current.edit(edits[e.code]!);
+          return;
+        }
+        if (e.code === "KeyX") {
+          e.preventDefault();
+          keyRef.current.markClip();
+          return;
+        }
+      }
+      if (e.code === "KeyX" && e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        keyRef.current.clearMarks(!!t?.closest(".seq-source"));
+        return;
       }
       // N pins a note at the playhead.
       if (e.code === "KeyN" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
@@ -1288,6 +1530,16 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             active={active}
             asset={sourceAsset}
             file={sourceAsset ? files.get(sourceAsset.id) : undefined}
+            fps={sequence.fps}
+            timeRef={sourceTime}
+            targets={{
+              video: sequence.targets?.video ?? "V1",
+              audio: sequence.targets?.audio ?? "A1",
+            }}
+            disabled={!!busy}
+            onMark={(which) => (which === "clear" ? clearMarks(true) : markSource(which))}
+            onEdit={threePoint}
+            onTarget={(t) => commit((s) => setTarget(s, t))}
           />
         </aside>
         <SequencePreview
@@ -2050,6 +2302,52 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             >
               Extend to playhead
             </button>
+            <div className="seq-tools seq-marks" role="group" aria-label="Timeline marks">
+              <button
+                disabled={!!busy}
+                title="Mark the timeline In at the playhead (I)"
+                onClick={() => markTimeline("in")}
+              >
+                Mark in
+              </button>
+              <button
+                disabled={!!busy}
+                title="Mark the timeline Out at the playhead (O)"
+                onClick={() => markTimeline("out")}
+              >
+                Mark out
+              </button>
+              <button
+                disabled={!!busy || !clip}
+                title="Mark the selected clip's span (X)"
+                onClick={() => clip && commit((s) => markClip(s, clip.id))}
+              >
+                Mark clip
+              </button>
+              <button
+                disabled={
+                  !!busy || (sequence.markIn === undefined && sequence.markOut === undefined)
+                }
+                title="Clear the timeline In and Out (Alt+X)"
+                onClick={() => clearMarks(false)}
+              >
+                Clear marks
+              </button>
+              <button
+                disabled={!!busy || sequence.markIn === undefined || sequence.markOut === undefined}
+                title="Remove the marked range on unlocked tracks, leaving a gap (;)"
+                onClick={() => liftOrExtract(false)}
+              >
+                Lift
+              </button>
+              <button
+                disabled={!!busy || sequence.markIn === undefined || sequence.markOut === undefined}
+                title="Remove the marked range on unlocked tracks and close the gap (')"
+                onClick={() => liftOrExtract(true)}
+              >
+                Extract
+              </button>
+            </div>
           </div>
           <label>
             Zoom{" "}
@@ -2079,6 +2377,20 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                   {i * 5}s
                 </button>
               ))}
+              {(sequence.markIn !== undefined || sequence.markOut !== undefined) && (
+                <i
+                  className={`seq-mark-range ${sequence.markIn === undefined ? "out-only" : sequence.markOut === undefined ? "in-only" : ""}`}
+                  aria-hidden="true"
+                  title={`Timeline ${sequence.markIn !== undefined ? `In ${timecode(sequence.markIn, sequence.fps)}` : ""}${sequence.markIn !== undefined && sequence.markOut !== undefined ? " · " : ""}${sequence.markOut !== undefined ? `Out ${timecode(sequence.markOut, sequence.fps)}` : ""}`}
+                  style={{
+                    left: ((sequence.markIn ?? sequence.markOut)! / sequence.fps) * zoom,
+                    width:
+                      sequence.markIn !== undefined && sequence.markOut !== undefined
+                        ? ((sequence.markOut - sequence.markIn + 1) / sequence.fps) * zoom
+                        : 2,
+                  }}
+                />
+              )}
               {sortNotes(sequence.notes ?? []).map((n) => (
                 <button
                   key={n.id}

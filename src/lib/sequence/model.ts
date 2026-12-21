@@ -34,6 +34,10 @@ export interface Asset {
   height: number;
   hasAudio: boolean;
   peaks: number[];
+  /** Source In mark (seconds) for three-point edits; absent = the start of the media. */
+  markIn?: number | undefined;
+  /** Source Out mark: where the marked range ends (seconds, exclusive); absent = the end. */
+  markOut?: number | undefined;
 }
 export interface Track {
   id: TrackId;
@@ -158,6 +162,12 @@ export interface Sequence {
   brandKitId?: string | undefined;
   /** Gain on the whole mix in dB (±24; absent = 0), e.g. set by loudness normalization. */
   outputGain?: number | undefined;
+  /** Timeline In mark (frame) for three-point edits, lift and extract. */
+  markIn?: number | undefined;
+  /** Timeline Out mark: the last frame of the marked range (inclusive). */
+  markOut?: number | undefined;
+  /** Tracks that Insert and Overwrite put video/images and audio on (default V1, A1). */
+  targets?: { video?: TrackId | undefined; audio?: TrackId | undefined } | undefined;
 }
 export const id = () => crypto.randomUUID();
 export const fresh = (): Sequence => ({
@@ -698,6 +708,8 @@ export function changeFps(s: Sequence, fps: 24 | 30): Sequence {
     ...s,
     fps,
     notes: mapNotes(s.notes, (f) => f * ratio),
+    ...(s.markIn !== undefined ? { markIn: Math.round(s.markIn * ratio) } : {}),
+    ...(s.markOut !== undefined ? { markOut: Math.round(s.markOut * ratio) } : {}),
     items: s.items.map((c) => ({
       ...c,
       start: Math.round(c.start * ratio),
@@ -858,5 +870,49 @@ export function parseSequence(value: unknown): Sequence {
   if (typeof s.outputGain === "number" && Number.isFinite(s.outputGain) && s.outputGain !== 0)
     clean.outputGain = Math.max(-MAX_OUTPUT_GAIN, Math.min(MAX_OUTPUT_GAIN, s.outputGain));
   else delete clean.outputGain;
+  // Three-point edit marks: kept when they're in range, dropped otherwise.
+  clean.assets = clean.assets.map((a) => cleanSourceMarks(a));
+  const marks = cleanSequenceMarks(s, s);
+  delete clean.markIn;
+  delete clean.markOut;
+  if (marks.markIn !== undefined) clean.markIn = marks.markIn;
+  if (marks.markOut !== undefined) clean.markOut = marks.markOut;
+  const video = s.targets?.video,
+    audio = s.targets?.audio;
+  delete clean.targets;
+  const targets = {
+    ...(typeof video === "string" && TRACK_IDS.includes(video) && videoTrack(video)
+      ? { video }
+      : {}),
+    ...(typeof audio === "string" && TRACK_IDS.includes(audio) && !videoTrack(audio)
+      ? { audio }
+      : {}),
+  };
+  if (Object.keys(targets).length) clean.targets = targets;
   return cleanTransitions(clean);
+}
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+/** Source marks inside the media (In before Out); stills have none. */
+export function cleanSourceMarks(a: Asset): Asset {
+  const { markIn, markOut, ...rest } = a;
+  if (a.kind !== "video" && a.kind !== "audio") return rest;
+  const out: Asset = rest;
+  const i = finite(markIn) && markIn > 0 && markIn < a.duration ? markIn : undefined;
+  const o = finite(markOut) && markOut > (i ?? 0) && markOut < a.duration ? markOut : undefined;
+  if (i !== undefined) out.markIn = i;
+  if (o !== undefined) out.markOut = o;
+  return out;
+}
+/** Timeline marks as whole frames within the sequence limit, In not after Out. */
+export function cleanSequenceMarks(
+  s: Pick<Sequence, "fps">,
+  marks: { markIn?: unknown; markOut?: unknown },
+): { markIn?: number; markOut?: number } {
+  const limit = MAX_SECONDS * s.fps;
+  const ok = (v: unknown): v is number =>
+    Number.isInteger(v) && (v as number) >= 0 && (v as number) < limit;
+  const i = ok(marks.markIn) ? marks.markIn : undefined;
+  const o =
+    ok(marks.markOut) && (i === undefined || marks.markOut >= i) ? marks.markOut : undefined;
+  return { ...(i !== undefined ? { markIn: i } : {}), ...(o !== undefined ? { markOut: o } : {}) };
 }
