@@ -1689,3 +1689,67 @@
   background: #0b0d12ee;
   border: 1px solid var(--sq-line);
 }
+
+/* Three-point editing. */
+.seq-source-range {
+  position: relative;
+  height: 6px;
+  margin: 6px 12px 0;
+  border-radius: 3px;
+  background: #222631;
+}
+.seq-source-range i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--sq-accent);
+}
+.seq-source-marks,
+.seq-source-edit {
+  margin: 6px 12px;
+  flex-wrap: wrap;
+}
+.seq-source-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--sq-muted);
+}
+.seq-source-edit label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sequence-studio .seq-source-marks button,
+.sequence-studio .seq-source-edit button,
+.sequence-studio .seq-source-edit select {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+.seq-mark-range {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  min-width: 2px;
+  background: color-mix(in oklab, var(--sq-accent) 22%, transparent);
+  border-inline: 2px solid var(--sq-accent);
+  pointer-events: none;
+}
+.seq-mark-range.in-only {
+  border-right: 0;
+  background: none;
+}
+.seq-mark-range.out-only {
+  border-left: 0;
+  background: none;
+}
+/* I / O / Alt+X act on the Source monitor while it has focus: show that. */
+.seq-source:focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--sq-accent) 70%, transparent);
+}
+.seq-source:focus-within .seq-panel-heading::after {
+  content: " · I / O mark here";
+  color: var(--sq-accent);
+}

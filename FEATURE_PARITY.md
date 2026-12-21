@@ -313,6 +313,41 @@ Verified in Chromium on three colour-bar clips: clip 1 styled (50 % scale, 15° 
 
 Verified in Chromium with the real Fast model on a 31-second spoken clip on V1: it added 12 captions on V3 in 14 s ("Welcome to RealForge." / "Today we are turning one long" / …), each with one spoken time per word; at 5.0 s the monitor showed "Today we are" — the caption that starts at 4.37 s revealing its words as they're said. Undo removed all 12 in one step and Redo restored them; running it again (8 s with the model loaded) replaced them, leaving 12; and Apply this style to all captions turned every caption amber. Unit tests cover cue→clip conversion (frames, no overlaps, range clipping), replacing, the clip limit, locked/audio tracks, wrapping for portrait frames, spoken-reveal timing and save/load.
 
+## Three-point editing in Sequence Studio
+
+Choose a source in the media bin to load it in the **Source** monitor, then mark the part you want and where it goes:
+
+- **Source marks:** play or scrub the source and press **Mark in** / **Mark out** (or **I** / **O** while the Source monitor has focus; it's outlined and says "I / O mark here"). The Out includes the frame showing. A bar and a readout show the marked range, and **Clear** (Alt+X) removes the marks. Each source keeps its own marks. Stills have none: their length comes from the timeline (5 s by default).
+- **Timeline marks:** **Mark in** / **Mark out** in the timeline toolbar (or **I** / **O** elsewhere) mark the playhead. **Mark clip** (X) marks the selected clip's span and **Clear marks** (Alt+X) removes them. The marked range is shaded on the ruler.
+- **Targets:** **Video to** (V1–V3) and **Audio to** (A1–A3) in the Source monitor choose the track. Video files and images go on the video target with their sound, and audio files on the audio target.
+- **Overwrite** (.) puts the clip on the target track, replacing whatever is there for its length. Clips are trimmed or split at the edges and nothing else moves.
+- **Insert** (,) splits the clips crossing the edit point and moves everything after it later by the clip's length, on every unlocked track, so picture and sound stay in sync. Lock a track to keep it where it is. It refuses to push clips past the 3-minute limit.
+- **Lift** (;) removes the timeline's marked range on every unlocked track and leaves a gap. **Extract** (') removes it and closes the gap.
+- After an edit the new clip is selected, the playhead moves to its end and the timeline marks are cleared, so pressing **.** or **,** again adds the next shot after it. Source marks stay. Each edit is one undo step, and marks and targets are saved with the project.
+
+Which three points decide the edit:
+| Marked | Result |
+|---|---|
+| Nothing | The whole source, at the playhead |
+| Source In/Out | That range, at the timeline In (or the playhead) |
+| Source In/Out + timeline Out | That range, ending at the timeline Out (backtimed) |
+| Timeline In/Out + source In | The timeline range's length, from the source In |
+| Timeline In/Out + source Out | The timeline range's length, ending at the source Out (backtimed) |
+| All four, different lengths | The timeline range wins, from the source In; the confirmation says the source Out was ignored |
+
+When the source doesn't have enough media, or a backtimed edit would start before the sequence does, the edit is refused with the numbers ("the timeline range needs 20.00 s but pattern.mp4 has 10.00 s from the source In"). The Source monitor is hidden on narrow screens, so source marks and Insert/Overwrite need a wider window. Timeline marks, Lift and Extract work at any width.
+
+Verified in Chromium with a 20 s test pattern (frame counter in the picture, two copies on V1) and an 8 s tone on A1:
+- **Overwrite:** source marks at 2 s and 4 s (Out set with the **O** key in the Source monitor) gave a 61-frame clip. Overwrite at frame 300 put it in the middle of the first clip, which became 0–300 and 361–600 (from 12.03 s), and the playhead moved to 361.
+- **Insert:** after Undo, a timeline In at 600 (**I**) and **,** inserted the clip there and moved the second copy to 661. The tone, which ends earlier, stayed put.
+- **Backtimed:** with only a source Out at 8 s and a timeline range of 100–159, **.** made a 60-frame clip from 6.03 s, and the message said it was backtimed from the source Out.
+- **Target track:** with **Video to** set to V2, the edit went on V2.
+- **Not enough media:** a 20 s timeline range from a source In at 10 s was refused with the numbers.
+- **Extract and Lift:** **X** on a clip then **'** removed it and closed the gap on V1 and A1 together (the tone was split and pulled in). **Lift** of frames 50–99 left gaps on both tracks.
+- **Saving:** marks, targets and the edits survived a reload.
+
+Unit tests cover every combination of marks in the table, backtiming, the error messages, targets, marks replacing each other and clearing, stills, Mark clip, saving and sanitizing marks, re-timing them for a frame-rate change, overwrite (trimming, splitting and removing clips), insert (splitting and moving every unlocked track, locked tracks left alone, the length limit), and lift and extract.
+
 ## Trim tools in Sequence Studio
 
 The timeline toolbar has a tool picker. Each tool has a letter key that works anywhere except while typing in a text field. A readout next to the pointer shows the change in frames and the new in, out or edit point. While you drag, the program monitor shows the frame at the edit, then the playhead goes back where it was. The whole drag is one undo step.
