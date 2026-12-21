@@ -45,6 +45,7 @@ import { type Look, transitionLook } from "./transitions";
 import { audible, propAt } from "./keyframes";
 import { gainFactor } from "./loudness";
 import { fxActive, processAudioFx } from "./audiofx";
+import { encodeWav, type WavBits } from "./wav";
 import { ensureFont, renderTitle, titleAnimAt } from "./titles";
 export type Files = Map<string, File>;
 export const RATE = 48000;
@@ -825,6 +826,55 @@ export async function exportSequence(
   } finally {
     session.dispose();
     if (output && output.state !== "finalized") void output.cancel().catch(() => {});
+  }
+}
+/**
+ * The sequence's mix as a 48 kHz stereo WAV: the same sound as the preview and video exports
+ * (clip volumes, effects, track mixer and output gain). Only clips that are heard need their
+ * files. `peak` is the highest sample before any clipping, in dBFS.
+ */
+export async function exportWav(
+  s: Sequence,
+  files: Files,
+  bits: WavBits,
+  signal: AbortSignal,
+  progress: (message: string) => void,
+) {
+  const frames = totalFrames(s);
+  if (!frames) throw new Error("Add clips before exporting.");
+  const heard = s.items.filter(
+    (c) => assetOf(s, c).hasAudio && audible(c) && trackGains(s, c.track).some((g) => g > 0),
+  );
+  if (!heard.length)
+    throw new Error(
+      "Nothing to export: no clip with sound is heard. Check the clips' volume and the tracks' mute, solo and faders.",
+    );
+  for (const c of heard)
+    if (!files.has(c.assetId)) throw new Error(`Relink ${assetOf(s, c).name} before exporting.`);
+  const session = new MediaSession(s, files, signal);
+  try {
+    progress("Mixing audio…");
+    const mix = await session.mix((p) => progress(`Mixing audio ${Math.round(p * 100)}%`));
+    signal.throwIfAborted();
+    if (!mix) throw new Error("The mix came back empty; nothing was exported.");
+    const gain = gainFactor(s.outputGain ?? 0);
+    let peak = 0;
+    for (const data of mix)
+      for (let i = 0; i < data.length; i++) {
+        const v = data[i]! * gain;
+        data[i] = v;
+        if (Math.abs(v) > peak) peak = Math.abs(v);
+      }
+    progress("Writing WAV…");
+    const bytes = encodeWav(mix, RATE, bits, { title: s.name });
+    signal.throwIfAborted();
+    return {
+      blob: new Blob([bytes], { type: "audio/wav" }),
+      seconds: mix[0]!.length / RATE,
+      peak: peak > 0 ? 20 * Math.log10(peak) : -Infinity,
+    };
+  } finally {
+    session.dispose();
   }
 }
 export function download(blob: Blob, name: string) {

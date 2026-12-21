@@ -34,7 +34,8 @@ import {
   transitionFrames,
   addTitle,
 } from "@/lib/sequence/model";
-import { probe, download, exportSequence, type Files } from "@/lib/sequence/media";
+import { probe, download, exportSequence, exportWav, type Files } from "@/lib/sequence/media";
+import { WAV_FORMATS, validWavBits, type WavBits } from "@/lib/sequence/wav";
 import {
   DEFAULT_ENHANCEMENT,
   ENHANCE_PRESETS,
@@ -366,6 +367,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     [ready, setReady] = useState(false),
     [zoom, setZoom] = useState(40),
     [resolution, setResolution] = useState<720 | 1080 | 2160>(2160),
+    [wavBits, setWavBits] = useState<WavBits>(24),
     [storageError, setStorageError] = useState(""),
     [restoring, setRestoring] = useState(0),
     [keepMedia, setKeepMediaState] = useState(true);
@@ -821,6 +823,59 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             }
           >
             Export sequence ↗
+          </button>
+          <select
+            aria-label="WAV format"
+            value={wavBits}
+            disabled={!!busy}
+            title={WAV_FORMATS.find((f) => f.bits === wavBits)?.hint}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (validWavBits(v)) setWavBits(v);
+            }}
+          >
+            {WAV_FORMATS.map((f) => (
+              <option key={f.bits} value={f.bits} title={f.hint}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+          <button
+            disabled={
+              !!busy || !sequence.items.some((c) => !c.title && assetOf(sequence, c).hasAudio)
+            }
+            title="The sequence's mix as a 48 kHz stereo WAV file, as heard in the preview"
+            onClick={() =>
+              void run("Preparing WAV…", async (signal) => {
+                const bits = wavBits;
+                const result = await exportWav(
+                  structuredClone(sequence),
+                  new Map(files),
+                  bits,
+                  signal,
+                  setBusy,
+                );
+                signal.throwIfAborted();
+                download(result.blob, `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.wav`);
+                const length = `${Math.floor(result.seconds / 60)}:${String(Math.round(result.seconds % 60)).padStart(2, "0")}`;
+                const what = `${bits === 32 ? "32-bit float" : `${bits}-bit`} WAV (48 kHz stereo, ${length})`;
+                const over = result.peak > 0 ? `+${result.peak.toFixed(1)} dBFS` : "";
+                if (over && bits !== 32)
+                  toast.warning(`Exported a ${what}, but peaks reached ${over} and were clipped.`, {
+                    description:
+                      "Lower the output gain (Mixer or Loudness), or export 32-bit float to keep the peaks.",
+                    duration: 10000,
+                  });
+                else
+                  toast.success(`Exported a ${what}.`, {
+                    description: over
+                      ? `Peaks reach ${over}; the float file keeps them, but turn the output gain down before delivery.`
+                      : undefined,
+                  });
+              })
+            }
+          >
+            Export WAV ↓
           </button>
           <button
             disabled={!!busy || !sequence.items.some((c) => !c.title)}
