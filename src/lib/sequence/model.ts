@@ -4,6 +4,7 @@ import type { ColorGrade } from "@/lib/reelforge/grading/primaries";
 import { type Enhancement, validEnhancement } from "./enhancer";
 import { DEFAULT_TITLE, type Title, readTitle, titleLayout, titleName } from "./titles";
 import { type Note, mapNotes, readNotes } from "./notes";
+import { type Marker, mapMarkers, markerEnd, readMarkers } from "./markers";
 import { type Edge, type TransitionKind, readTransitionStyle } from "./transitions";
 import { type BlendMode, type ChromaKey, readBlend, readKey } from "./compositing";
 import { EFFECTS } from "./effects";
@@ -158,6 +159,8 @@ export interface Sequence {
   enhancement?: Enhancement;
   /** Notes pinned to moments of the timeline. */
   notes?: Note[] | undefined;
+  /** Named, coloured timeline markers (points or ranges). */
+  markers?: Marker[] | undefined;
   /** The brand kit (kept in this browser) new titles and captions use. */
   brandKitId?: string | undefined;
   /** Gain on the whole mix in dB (±24; absent = 0), e.g. set by loudness normalization. */
@@ -693,6 +696,7 @@ export function snapFrame(s: Sequence, frame: number, exclude?: string, toleranc
   for (const point of [
     0,
     ...s.items.filter((c) => c.id !== exclude).flatMap((c) => [c.start, end(c)]),
+    ...(s.markers ?? []).flatMap((m) => (m.duration ? [m.frame, markerEnd(m)] : [m.frame])),
   ])
     if (Math.abs(point - frame) <= tolerance && Math.abs(point - frame) < dist) {
       best = point;
@@ -708,6 +712,7 @@ export function changeFps(s: Sequence, fps: 24 | 30): Sequence {
     ...s,
     fps,
     notes: mapNotes(s.notes, (f) => f * ratio),
+    markers: mapMarkers(s.markers, (f) => f * ratio),
     ...(s.markIn !== undefined ? { markIn: Math.round(s.markIn * ratio) } : {}),
     ...(s.markOut !== undefined ? { markOut: Math.round(s.markOut * ratio) } : {}),
     items: s.items.map((c) => ({
@@ -864,6 +869,9 @@ export function parseSequence(value: unknown): Sequence {
   const notes = readNotes(s.notes);
   if (notes) clean.notes = notes;
   else delete clean.notes;
+  const markers = readMarkers(s.markers, MAX_SECONDS * clean.fps);
+  if (markers) clean.markers = markers;
+  else delete clean.markers;
   if (typeof s.brandKitId !== "string" || !/^[A-Za-z0-9-]{1,40}$/.test(s.brandKitId))
     delete clean.brandKitId;
   // Output gain is clamped to its range; anything else (or 0) is dropped.
