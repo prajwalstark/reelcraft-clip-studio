@@ -1625,3 +1625,67 @@
     flex-basis: 80px;
   }
 }
+
+/* Timeline tools and trim handles. */
+.seq-tools {
+  display: inline-flex;
+  border: 1px solid var(--sq-line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.sequence-studio .seq-tools button {
+  border: 0;
+  border-radius: 0;
+  padding: 4px 9px;
+}
+.sequence-studio .seq-tools button + button {
+  border-left: 1px solid var(--sq-line);
+}
+.sequence-studio .seq-tools button[aria-checked="true"] {
+  color: #0b0d12;
+  background: var(--sq-accent);
+}
+.seq-trim-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(7px, 30%);
+  z-index: 3;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.seq-trim-handle.in {
+  left: 0;
+}
+.seq-trim-handle.out {
+  right: 0;
+}
+.seq-trim-handle.roll {
+  cursor: col-resize;
+}
+.seq-clip:hover > .seq-trim-handle,
+.seq-clip.selected > .seq-trim-handle {
+  background: color-mix(in oklab, var(--sq-accent) 55%, transparent);
+}
+.seq-trim-handle.ripple.in,
+.seq-trim-handle.ripple.out {
+  border-inline: 2px solid #ffb547;
+}
+.sequence-studio .seq-clip[data-tool="slip"],
+.sequence-studio .seq-clip[data-tool="slide"] {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.seq-trim-hud {
+  position: fixed;
+  z-index: 50;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--sq-text);
+  background: #0b0d12ee;
+  border: 1px solid var(--sq-line);
+}
