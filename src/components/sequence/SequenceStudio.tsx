@@ -66,7 +66,7 @@ import {
   withKey,
   withoutKey,
 } from "@/lib/sequence/keyframes";
-import { SequencePreview } from "./SequencePreview";
+import { SequencePreview, type Transport } from "./SequencePreview";
 import { TitleControls } from "./TitleControls";
 import { CompositingControls } from "./CompositingControls";
 import { AudioFxControls } from "./AudioFxControls";
@@ -103,6 +103,14 @@ import {
   markerRange,
   sortMarkers,
 } from "@/lib/sequence/markers";
+import {
+  type ShuttleKey,
+  SHUTTLE_SLOW,
+  adjacentEdit,
+  nextShuttle,
+  shuttleAudible,
+  shuttleLabel,
+} from "@/lib/sequence/shuttle";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
@@ -286,12 +294,20 @@ function Keyed({
     </div>
   );
 }
+/** Keyboard control of the Source monitor's media. */
+interface SourceTransport {
+  speed: () => number;
+  shuttle: (speed: number) => void;
+  step: (frames: number) => void;
+  toggle: () => void;
+}
 function Source({
   asset,
   file,
   active,
   fps,
   timeRef,
+  shuttleRef,
   targets,
   disabled,
   onMark,
@@ -304,6 +320,8 @@ function Source({
   fps: number;
   /** Lets the studio read the source position (for the I / O keys). */
   timeRef: { current: () => number | null };
+  /** Lets the studio shuttle and step the source from the keyboard while it has focus. */
+  shuttleRef: { current: SourceTransport };
   targets: { video: TrackId; audio: TrackId };
   disabled: boolean;
   onMark: (which: "in" | "out" | "clear") => void;
@@ -312,11 +330,117 @@ function Source({
 }) {
   const media = useRef<HTMLMediaElement | null>(null);
   useEffect(() => {
-    if (!active) media.current?.pause();
+    if (!active) {
+      cancelAnimationFrame(loop.current);
+      media.current?.pause();
+    }
   }, [active]);
   useEffect(() => {
     timeRef.current = () => (media.current ? media.current.currentTime : null);
   }, [timeRef]);
+  // Shuttle: forward uses the element's playback rate (silent at ¼× and 8×); browsers can't
+  // play media backward, so backward steps the picture each animation frame, silently.
+  const speedRef = useRef(0),
+    loop = useRef(0),
+    mutedByShuttle = useRef(false);
+  const [rate, setRate] = useState(0);
+  const setSpeed = (v: number) => {
+    speedRef.current = v;
+    setRate(v);
+  };
+  const halt = () => {
+    cancelAnimationFrame(loop.current);
+    const el = media.current;
+    if (el) {
+      el.pause();
+      el.playbackRate = 1;
+      if (mutedByShuttle.current) el.muted = false;
+    }
+    mutedByShuttle.current = false;
+    setSpeed(0);
+  };
+  const run = (v: number) => {
+    const el = media.current;
+    if (!el) return;
+    cancelAnimationFrame(loop.current);
+    if (v === 0) return halt();
+    const silent = !shuttleAudible(v);
+    if (silent && !el.muted) {
+      el.muted = true;
+      mutedByShuttle.current = true;
+    } else if (!silent && mutedByShuttle.current) {
+      el.muted = false;
+      mutedByShuttle.current = false;
+    }
+    setSpeed(v);
+    if (v > 0) {
+      el.playbackRate = v;
+      void el.play().catch(() => setSpeed(0));
+      return;
+    }
+    el.pause();
+    let last = performance.now();
+    const step = (now: number) => {
+      const t = el.currentTime + ((now - last) / 1000) * v;
+      last = now;
+      if (t <= 0) {
+        el.currentTime = 0;
+        halt();
+        return;
+      }
+      el.currentTime = t;
+      loop.current = requestAnimationFrame(step);
+    };
+    loop.current = requestAnimationFrame(step);
+  };
+  shuttleRef.current = {
+    speed: () => speedRef.current,
+    shuttle: (v) => run(v),
+    step: (frames) => {
+      const el = media.current;
+      if (!el) return;
+      halt();
+      el.currentTime = Math.min(
+        Math.max(0, el.currentTime + frames / fps),
+        Number.isFinite(el.duration) ? el.duration : el.currentTime,
+      );
+    },
+    toggle: () => (speedRef.current !== 0 || !media.current?.paused ? halt() : run(1)),
+  };
+  // Stop shuttling when the source changes or the studio is hidden.
+  useEffect(() => () => cancelAnimationFrame(loop.current), []);
+  // The media element's own controls seek a fraction of a second on ← / →; the studio steps
+  // one frame instead, so keep the controls out of it (before they see the key).
+  const keepArrows = (e: KeyboardEvent) => {
+    if (
+      (e.code === "ArrowLeft" || e.code === "ArrowRight") &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey
+    )
+      e.preventDefault();
+  };
+  const attach = (el: HTMLMediaElement | null) => {
+    media.current?.removeEventListener("keydown", keepArrows, true);
+    media.current = el;
+    el?.addEventListener("keydown", keepArrows, true);
+  };
+  // The element's own controls (or reaching the end) take over from the shuttle.
+  const onNativePlay = () => {
+    if (speedRef.current < 0) {
+      cancelAnimationFrame(loop.current);
+      setSpeed(media.current?.playbackRate ?? 1);
+    } else if (speedRef.current === 0) setSpeed(media.current?.playbackRate ?? 1);
+  };
+  const onNativePause = () => {
+    if (speedRef.current > 0) {
+      const el = media.current;
+      if (el) el.playbackRate = 1;
+      if (el && mutedByShuttle.current) el.muted = false;
+      mutedByShuttle.current = false;
+      setSpeed(0);
+    }
+  };
   const clock = (sec: number) => timecode(Math.round(sec * fps), fps);
   const marked = asset && (asset.markIn !== undefined || asset.markOut !== undefined);
   const range =
@@ -342,29 +466,38 @@ function Source({
             <img src={url} alt={asset.name} />
           ) : asset.kind === "video" ? (
             <video
-              ref={(el) => {
-                media.current = el;
-              }}
+              ref={attach}
               key={url}
               src={url}
               controls
               preload="metadata"
+              onPlay={onNativePlay}
+              onPause={onNativePause}
             />
           ) : (
             <audio
-              ref={(el) => {
-                media.current = el;
-              }}
+              ref={attach}
               key={url}
               src={url}
               controls
               preload="metadata"
+              onPlay={onNativePlay}
+              onPause={onNativePause}
             />
           )}
           <p>{asset.name}</p>
           <small>
             {asset.kind === "image" ? "Still image" : `${asset.duration.toFixed(2)} s`}
             {asset.hasAudio ? " · audio included" : ""}
+            {shuttleLabel(rate) && (
+              <span
+                className="seq-shuttle"
+                role="status"
+                aria-label={`Source shuttle ${shuttleLabel(rate)}`}
+              >
+                {shuttleLabel(rate)}
+              </span>
+            )}
           </small>
           {range && (
             <>
@@ -823,6 +956,14 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   // Three-point editing: source marks come from the Source monitor's position, timeline marks
   // from the playhead.
   const sourceTime = useRef<() => number | null>(() => null);
+  // Keyboard transport for the program and Source monitors (J/K/L, Space, arrows).
+  const transport = useRef<Transport>({ shuttle: () => {}, speed: () => 0 });
+  const sourceShuttle = useRef<SourceTransport>({
+    speed: () => 0,
+    shuttle: () => {},
+    step: () => {},
+    toggle: () => {},
+  });
   const markSource = (which: "in" | "out") => {
     const a = sourceAsset;
     if (!a) {
@@ -1027,6 +1168,11 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     edit: (_: "insert" | "overwrite" | "lift" | "extract") => {},
     marker: () => {},
     jumpMarker: (_: -1 | 1) => {},
+    shuttle: (_key: ShuttleKey, _inSource: boolean) => {},
+    slow: (_speed: number, _inSource: boolean) => {},
+    step: (_frames: number, _inSource: boolean) => {},
+    toggle: () => {},
+    go: (_to: "start" | "end" | "prev-edit" | "next-edit") => {},
   });
   keyRef.current = {
     copy: () => clip && copyAttributes(clip),
@@ -1059,9 +1205,45 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     },
     marker: () => !busy && newMarker({ quiet: true }),
     jumpMarker: (dir) => !busy && jumpMarker(dir),
+    shuttle: (key, inSource) => {
+      if (busy) return;
+      const t = inSource ? sourceShuttle.current : transport.current;
+      t.shuttle(nextShuttle(t.speed(), key));
+    },
+    slow: (speed, inSource) => {
+      if (busy) return;
+      (inSource ? sourceShuttle.current : transport.current).shuttle(speed);
+    },
+    step: (frames, inSource) => {
+      if (busy) return;
+      if (inSource) sourceShuttle.current.step(frames);
+      else {
+        const last = Math.max(0, totalFrames(seqRef.current) - 1);
+        seek(Math.min(last, Math.max(0, frameRef.current + frames)));
+      }
+    },
+    toggle: () => {
+      if (busy) return;
+      transport.current.shuttle(transport.current.speed() ? 0 : 1);
+    },
+    go: (to) => {
+      if (busy) return;
+      const s = seqRef.current,
+        last = Math.max(0, totalFrames(s) - 1);
+      if (to === "start") seek(0);
+      else if (to === "end") seek(last);
+      else {
+        const f = adjacentEdit(s, frameRef.current, to === "prev-edit" ? -1 : 1);
+        if (f !== undefined) seek(f);
+      }
+    },
   };
   useEffect(() => {
     if (!active) return;
+    const held = new Set<string>();
+    let slowTimer = 0,
+      slowKey: string | null = null,
+      slowInSource = false;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       // Typing in a field keeps its keys; sliders, checkboxes and buttons don't need letters.
@@ -1074,6 +1256,77 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         )
       )
         return;
+      const inSource = !!t?.closest(".seq-source");
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      // J / K / L shuttle. Holding K, a tap of J or L steps one frame and holding it plays at
+      // ¼ speed. Key repeats are ignored, so holding L doesn't keep doubling the speed.
+      const shuttleKey =
+        e.code === "KeyJ" ? "j" : e.code === "KeyK" ? "k" : e.code === "KeyL" ? "l" : null;
+      if (plain && !e.shiftKey && shuttleKey) {
+        e.preventDefault();
+        if (e.repeat) return;
+        held.add(e.code);
+        if (shuttleKey !== "k" && held.has("KeyK")) {
+          const dir = shuttleKey === "l" ? 1 : -1;
+          keyRef.current.step(dir, inSource);
+          window.clearTimeout(slowTimer);
+          slowTimer = window.setTimeout(() => {
+            if (held.has("KeyK") && held.has(e.code)) {
+              slowKey = e.code;
+              slowInSource = inSource;
+              keyRef.current.slow(dir * SHUTTLE_SLOW, inSource);
+            }
+          }, 300);
+          return;
+        }
+        keyRef.current.shuttle(shuttleKey, inSource);
+        return;
+      }
+      // Space plays and pauses the program, from the playhead slider too (buttons, checkboxes and
+      // the Source media keep their own Space).
+      if (
+        e.code === "Space" &&
+        plain &&
+        !e.shiftKey &&
+        !inSource &&
+        !t?.closest("button, a, summary, [role='button']") &&
+        !(t instanceof HTMLInputElement && t.type !== "range")
+      ) {
+        e.preventDefault();
+        if (!e.repeat) keyRef.current.toggle();
+        return;
+      }
+      // Arrows step frames (Shift: a second), up / down jump between edit points, Home / End go
+      // to the ends. Form controls keep their own arrows.
+      const arrows =
+        e.code === "ArrowLeft" || e.code === "ArrowRight"
+          ? "step"
+          : e.code === "ArrowUp" || e.code === "ArrowDown" || e.code === "Home" || e.code === "End"
+            ? "go"
+            : null;
+      if (arrows && plain && !t?.closest("input, select, textarea, [role='slider']")) {
+        if (arrows === "step") {
+          e.preventDefault();
+          keyRef.current.step(
+            (e.code === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? seqRef.current.fps : 1),
+            inSource,
+          );
+          return;
+        }
+        if (!inSource && !e.shiftKey) {
+          e.preventDefault();
+          keyRef.current.go(
+            e.code === "Home"
+              ? "start"
+              : e.code === "End"
+                ? "end"
+                : e.code === "ArrowUp"
+                  ? "prev-edit"
+                  : "next-edit",
+          );
+          return;
+        }
+      }
       // Timeline tools (V, B, R, Y, U) and trims to the playhead (Q, W, E).
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         const pick = TRIM_TOOLS.find((x) => e.code === `Key${x.key}`);
@@ -1088,7 +1341,6 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           return;
         }
         // I / O mark the Source monitor when it has focus, otherwise the timeline.
-        const inSource = !!t?.closest(".seq-source");
         if (e.code === "KeyI" || e.code === "KeyO") {
           e.preventDefault();
           keyRef.current.mark(e.code === "KeyI" ? "in" : "out", inSource);
@@ -1140,8 +1392,29 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         keyRef.current.paste();
       }
     };
+    // Keys held down, for K + J / L; letting go ends the ¼-speed play they started.
+    const onKeyUp = (e: KeyboardEvent) => {
+      held.delete(e.code);
+      if (slowKey && (e.code === "KeyK" || e.code === slowKey)) {
+        keyRef.current.slow(0, slowInSource);
+        slowKey = null;
+      }
+    };
+    const onBlur = () => {
+      held.clear();
+      window.clearTimeout(slowTimer);
+      if (slowKey) keyRef.current.slow(0, slowInSource);
+      slowKey = null;
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      window.clearTimeout(slowTimer);
+    };
   }, [active]);
   /** Give every auto-caption the look, placement and animation of caption `from`. */
   const restyleCaptions = (from: Item) =>
@@ -1630,6 +1903,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             file={sourceAsset ? files.get(sourceAsset.id) : undefined}
             fps={sequence.fps}
             timeRef={sourceTime}
+            shuttleRef={sourceShuttle}
             targets={{
               video: sequence.targets?.video ?? "V1",
               audio: sequence.targets?.audio ?? "A1",
@@ -1647,6 +1921,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           onFrame={setFrame}
           disabled={!!busy || !active}
           seekVersion={seekVersion}
+          transport={transport}
           selected={selected}
           onSelect={(c) => pick(c, false)}
           banner={notesAt(sequence.notes, frame, sequence.fps * 2)}

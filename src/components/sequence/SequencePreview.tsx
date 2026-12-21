@@ -8,6 +8,15 @@ import { MediaSession, RATE, bounded, type Files } from "@/lib/sequence/media";
 import { type Loudness, measureInWorker } from "@/lib/sequence/loudness";
 import { publishLevels } from "@/lib/sequence/mixlevels";
 import { TransformOverlay, type TransformProps } from "./TransformOverlay";
+import { reversed, shuttleAudible, shuttleFrame, shuttleLabel } from "@/lib/sequence/shuttle";
+
+/** Lets the studio drive playback from the keyboard (J/K/L, Space). */
+export interface Transport {
+  /** Play at `speed` (negative = backward, 0 = stop). */
+  shuttle: (speed: number) => void;
+  /** The current (or about to start) speed; 0 when stopped. */
+  speed: () => number;
+}
 
 export function SequencePreview({
   sequence,
@@ -23,6 +32,7 @@ export function SequencePreview({
   banner,
   onBanner,
   maskEdit,
+  transport,
 }: {
   sequence: Sequence;
   files: Files;
@@ -46,6 +56,7 @@ export function SequencePreview({
         onDone: () => void;
       }
     | undefined;
+  transport?: { current: Transport } | undefined;
 }) {
   const [quality, setQuality] = useState<360 | 720>(360);
   const latest = useRef(sequence);
@@ -66,7 +77,22 @@ export function SequencePreview({
     [preparing, setPreparing] = useState(false),
     [error, setError] = useState("");
   const stopRef = useRef<() => void>(() => {}),
-    playRef = useRef<() => Promise<void>>(async () => {});
+    playRef = useRef<(speed: number) => Promise<void>>(async () => {});
+  // The speed playing (or about to, while the audio is prepared); 0 when stopped.
+  const speedRef = useRef(0);
+  const [rate, setRate] = useState(0);
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+  useEffect(() => {
+    if (!transport) return;
+    transport.current = {
+      shuttle: (speed) => {
+        if (speed === 0) stopRef.current();
+        else if (!disabledRef.current) void playRef.current(speed);
+      },
+      speed: () => speedRef.current,
+    };
+  }, [transport]);
   const redrawRef = useRef<() => void>(() => {});
   // Draw the current frame again without stopping playback (e.g. when the scopes open).
   const refreshRef = useRef<() => void>(() => {});
@@ -75,6 +101,8 @@ export function SequencePreview({
       session = new MediaSession(latest.current, files, controller.signal);
     const scratch = document.createElement("canvas");
     let cachedAudio: { sequence: Sequence; buffer: AudioBuffer | null } | undefined;
+    // The mix reversed, made the first time it plays backward.
+    let backward: { from: AudioBuffer; buffer: AudioBuffer } | undefined;
     let audioController: AbortController | undefined;
     let raf = 0,
       last = -1,
@@ -84,18 +112,55 @@ export function SequencePreview({
       anchor = 0,
       offset = 0,
       active = false,
+      speed = 0,
       playToken = 0;
     const stop = () => {
       playToken++;
       audioController?.abort();
       audioController = undefined;
       active = false;
+      speed = 0;
+      speedRef.current = 0;
+      setRate(0);
       source?.stop();
       source = undefined;
       if (context) void context.close().catch(() => {});
       context = undefined;
       setPlaying(false);
       setPreparing(false);
+    };
+    /** Seconds into the sequence now, while playing. */
+    const position = () =>
+      offset +
+      (context ? context.currentTime - anchor : (performance.now() - anchor) / 1000) * speed;
+    /**
+     * (Re)start the sound at `at` seconds and the current speed: pitched like tape, from a
+     * reversed copy of the mix going backward, and silent at ¼× and 8×.
+     */
+    const startSound = (at: number) => {
+      source?.stop();
+      source = undefined;
+      offset = at;
+      anchor = context ? context.currentTime : performance.now();
+      const audio = cachedAudio?.buffer;
+      if (!context || !audio || !shuttleAudible(speed)) return;
+      let buffer = audio;
+      if (speed < 0) {
+        if (backward?.from !== audio) {
+          const copy = context.createBuffer(audio.numberOfChannels, audio.length, audio.sampleRate);
+          for (let ch = 0; ch < audio.numberOfChannels; ch++)
+            copy.copyToChannel(reversed(audio.getChannelData(ch)), ch);
+          backward = { from: audio, buffer: copy };
+        }
+        buffer = backward.buffer;
+      }
+      const from = speed > 0 ? at : audio.duration - at;
+      if (from < 0 || from >= buffer.duration) return;
+      source = context.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = Math.abs(speed);
+      source.connect(context.destination);
+      source.start(0, from);
     };
     stopRef.current = stop;
     refreshRef.current = () => {
@@ -114,13 +179,15 @@ export function SequencePreview({
       if (controller.signal.aborted) return;
       const sequence = latest.current;
       if (active) {
-        const seconds =
-          offset + (context ? context.currentTime - anchor : (performance.now() - anchor) / 1000);
-        const next = Math.floor(seconds * sequence.fps);
-        if (next >= totalFrames(sequence)) {
-          stop();
-          setter.current(Math.max(0, totalFrames(sequence) - 1));
-        } else setter.current(next);
+        const at = shuttleFrame(
+          offset,
+          context ? context.currentTime - anchor : (performance.now() - anchor) / 1000,
+          speed,
+          sequence.fps,
+          totalFrames(sequence),
+        );
+        if (at.ended) stop();
+        setter.current(at.frame);
       }
       const wanted = current.current;
       if (!drawing && wanted !== last && canvas.current) {
@@ -162,10 +229,26 @@ export function SequencePreview({
       }
       raf = requestAnimationFrame(tick);
     };
-    playRef.current = async () => {
-      stop();
-      const token = playToken;
+    playRef.current = async (wanted: number) => {
       const sequence = latest.current;
+      const frames = totalFrames(sequence);
+      // Backward from the first frame has nowhere to go.
+      if (wanted < 0 && current.current <= 0 && !active) return;
+      speedRef.current = wanted;
+      setRate(wanted);
+      if (active) {
+        // A new speed while playing: carry on from here without preparing the sound again.
+        const at = position();
+        speed = wanted;
+        startSound(Math.min(Math.max(0, at), frames / sequence.fps));
+        return;
+      }
+      // Pressing J or L again while the sound is prepared just changes the speed it starts at.
+      if (audioController) return;
+      stop();
+      speedRef.current = wanted;
+      setRate(wanted);
+      const token = playToken;
       setError("");
       setPreparing(true);
       audioController = new AbortController();
@@ -192,15 +275,14 @@ export function SequencePreview({
             },
           );
         }
-        if (current.current >= totalFrames(sequence) - 1) setter.current(0);
-        offset = current.current >= totalFrames(sequence) - 1 ? 0 : current.current / sequence.fps;
-        anchor = context!.currentTime;
-        if (audio) {
-          source = context!.createBufferSource();
-          source.buffer = audio;
-          source.connect(context!.destination);
-          source.start(0, offset);
-        }
+        speed = speedRef.current;
+        // Forward from the last frame starts again from the top; backward from a frame starts
+        // at its end, so it's shown first.
+        const from = current.current;
+        if (speed > 0 && from >= frames - 1) setter.current(0);
+        startSound(
+          speed > 0 ? (from >= frames - 1 ? 0 : from / sequence.fps) : (from + 1) / sequence.fps,
+        );
         active = true;
         setPreparing(false);
         setPlaying(true);
@@ -363,10 +445,16 @@ export function SequencePreview({
       <div className="seq-transport">
         <button
           disabled={disabled || !sequence.items.length}
-          onClick={() => (playing || preparing ? stopRef.current() : void playRef.current())}
+          title="Play or pause (Space). J / K / L shuttle backward, stop and forward"
+          onClick={() => (playing || preparing ? stopRef.current() : void playRef.current(1))}
         >
           {preparing ? "Cancel audio preparation" : playing ? "Pause" : "▶ Play"}
         </button>
+        {(playing || preparing) && shuttleLabel(rate) && (
+          <span className="seq-shuttle" role="status" aria-label={`Shuttle ${shuttleLabel(rate)}`}>
+            {shuttleLabel(rate)}
+          </span>
+        )}
         <span>
           {(frame / sequence.fps).toFixed(2)} / {(totalFrames(sequence) / sequence.fps).toFixed(2)}{" "}
           s
