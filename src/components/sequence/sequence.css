@@ -1509,3 +1509,119 @@
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
+
+/* Track mixer. */
+.seq-mix-strips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 8px 0 4px;
+}
+.seq-mix-strip {
+  flex: 0 0 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px;
+  border: 1px solid var(--sq-line);
+  border-radius: 6px;
+  font-size: 11px;
+}
+.seq-mix-strip.output {
+  border-color: color-mix(in oklab, var(--sq-accent) 40%, var(--sq-line));
+}
+.seq-mix-strip.empty {
+  opacity: 0.6;
+}
+.seq-mix-strip.silent .seq-mix-meter {
+  opacity: 0.35;
+}
+.seq-mix-value,
+.seq-mix-peak {
+  color: var(--sq-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.seq-mix-peak.over {
+  color: #ff7b7b;
+}
+.seq-mix-fader-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 150px;
+}
+.seq-mix-meter {
+  display: flex;
+  gap: 2px;
+  width: 14px;
+}
+.seq-mix-meter span {
+  position: relative;
+  flex: 1;
+  background: #222631;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.seq-mix-meter i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(0deg, #4f8cff, var(--sq-accent) 70%, #ffb547 88%, #ff5d5d);
+  background-size: 100% 150px;
+  background-position: bottom;
+}
+.seq-mix-meter span.over {
+  box-shadow: inset 0 3px 0 #ff5d5d;
+}
+.sequence-studio input.seq-fader {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 22px;
+  height: 100%;
+  accent-color: var(--sq-accent);
+}
+.sequence-studio input.seq-pan {
+  width: 100%;
+  accent-color: var(--sq-accent);
+}
+.seq-mix-buttons {
+  display: flex;
+  gap: 4px;
+}
+.sequence-studio .seq-mix-buttons button {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.sequence-studio .seq-mix-buttons .mute[aria-pressed="true"] {
+  color: #0b0d12;
+  background: #ffb547;
+  border-color: #ffb547;
+}
+.sequence-studio .seq-mix-buttons .solo[aria-pressed="true"] {
+  color: #0b0d12;
+  background: var(--sq-accent);
+  border-color: var(--sq-accent);
+}
+.seq-mixer .seq-actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.seq-track-label .seq-solo-badge {
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9px;
+  color: #0b0d12;
+  background: var(--sq-accent);
+}
+.seq-track-label.silenced strong {
+  opacity: 0.45;
+}
+@media (max-width: 600px) {
+  .seq-mix-strip {
+    flex-basis: 80px;
+  }
+}

@@ -6,6 +6,7 @@ import { editMaskAt, maskAt, type GradeMask } from "@/lib/reelforge/grading/mask
 import { MaskOverlay } from "@/components/reelforge/MaskOverlay";
 import { MediaSession, RATE, bounded, type Files } from "@/lib/sequence/media";
 import { type Loudness, measureInWorker } from "@/lib/sequence/loudness";
+import { publishLevels } from "@/lib/sequence/mixlevels";
 import { TransformOverlay, type TransformProps } from "./TransformOverlay";
 
 export function SequencePreview({
@@ -179,6 +180,8 @@ export function SequencePreview({
         audioSession.dispose();
         if (controller.signal.aborted || token !== playToken) return;
         cachedAudio = { sequence, buffer: audio };
+        // The mixer's meters follow the mix that's playing.
+        if (audioSession.levels) publishLevels({ sequence, levels: audioSession.levels });
         if (audio && metered.current !== sequence) {
           metered.current = sequence;
           const copies = [0, 1].map((ch) => audio.getChannelData(ch).slice());

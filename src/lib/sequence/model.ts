@@ -40,6 +40,56 @@ export interface Track {
   locked: boolean;
   muted: boolean;
   hidden: boolean;
+  /** Mixer fader for the track's sound, dB (MIN_FADER = silent, up to MAX_FADER; absent = 0). */
+  gain?: number | undefined;
+  /** Stereo balance, −1 (left) … 1 (right); absent = centre. */
+  pan?: number | undefined;
+  /** While any track is soloed, only soloed tracks are heard. */
+  solo?: boolean | undefined;
+}
+export const MIN_FADER = -60;
+export const MAX_FADER = 12;
+/** Whether the track's sound reaches the mix (not muted, and soloed if anything is). */
+export const trackHeard = (s: Sequence, t: TrackId) => {
+  const track = trackOf(s, t);
+  return !track.muted && (track.solo || !s.tracks.some((x) => x.solo));
+};
+/**
+ * Left and right gains for a track's sound: fader × balance. The balance never boosts: centre is
+ * unity, and turning one way fades the other side out (constant power, −3 dB at half way).
+ */
+export function trackGains(s: Sequence, t: TrackId): [number, number] {
+  if (!trackHeard(s, t)) return [0, 0];
+  const track = trackOf(s, t),
+    gain = track.gain ?? 0;
+  if (gain <= MIN_FADER) return [0, 0];
+  const level = 10 ** (gain / 20),
+    angle = (((track.pan ?? 0) + 1) * Math.PI) / 4;
+  return [
+    level * Math.min(1, Math.SQRT2 * Math.cos(angle)),
+    level * Math.min(1, Math.SQRT2 * Math.sin(angle)),
+  ];
+}
+/** Change a track's mixer settings (clamped; defaults are dropped so projects stay tidy). */
+export function setTrackMix(
+  s: Sequence,
+  t: TrackId,
+  patch: Partial<Pick<Track, "gain" | "pan" | "solo">>,
+): Sequence {
+  return {
+    ...s,
+    tracks: s.tracks.map((x) => (x.id === t ? cleanTrack({ ...x, ...patch }) : x)),
+  };
+}
+function cleanTrack(t: Track): Track {
+  const out: Track = { id: t.id, locked: t.locked, muted: t.muted, hidden: t.hidden };
+  const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+  if (num(t.gain) && t.gain !== 0)
+    out.gain = Math.round(Math.min(MAX_FADER, Math.max(MIN_FADER, t.gain!)) * 10) / 10;
+  if (num(t.pan) && t.pan !== 0)
+    out.pan = Math.round(Math.min(1, Math.max(-1, t.pan!)) * 100) / 100;
+  if (t.solo === true) out.solo = true;
+  return out;
 }
 export interface Item {
   id: string;
@@ -507,7 +557,7 @@ export function levelAt(s: Sequence, c: Item, audio = false) {
     ? s.items.find((x) => x.transition?.from === c.id && transitionFrames(s, x) > 0)
     : undefined;
   const outgoing = next ? transitionFrames(s, next) : 0;
-  const muted = audio ? track.muted : track.hidden;
+  const muted = audio ? !trackHeard(s, c.track) : track.hidden;
   return (frame: number) => {
     if (muted || frame < c.start || frame >= finish) return 0;
     const age = frame - c.start,
@@ -797,6 +847,8 @@ export function parseSequence(value: unknown): Sequence {
         : {}),
     };
   });
+  // Mixer settings are clamped; anything malformed is dropped.
+  clean.tracks = clean.tracks.map(cleanTrack);
   const notes = readNotes(s.notes);
   if (notes) clean.notes = notes;
   else delete clean.notes;
