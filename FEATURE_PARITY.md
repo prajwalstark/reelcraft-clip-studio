@@ -111,9 +111,34 @@ Verified: the `.cube` and `.3dl` parsers matched **ffmpeg's `lut3d`** within 1/2
 - **Temperature, Tint, Contrast (with Pivot), Saturation** (Rec.709 luma).
 - **Curves:** Custom — a master Y curve applied to every channel, then R, G and B curves; Hue vs Hue (rotate one hue), Hue vs Sat (saturate/desaturate one hue) and Luma vs Sat (e.g. clean colour out of shadows). Click to add up to 16 points, drag to shape, double-click or Delete to remove; tone curves keep their end points at 0 and 1, hue curves wrap around. Interpolation is monotone (no overshoot between points).
 - **Apply to all** copies the grade to every clip; **Reset** removes it. Edits are undoable; a grade returned to neutral is removed from the project.
-- **Order:** basic adjustments → wheels/temperature/contrast/saturation → curves → imported look (at its intensity). Everything runs in the one WebGL2 pass, over the video area only, identical in preview and both exporters; an export whose grade can't be rendered stops with a message.
+- **Order:** basic correction → wheels/temperature/contrast/saturation → curves → HSL secondary → imported look (at its intensity). [Basic correction and the HSL secondary](#basic-correction-and-hsl-secondary) have their own section. Everything runs in the one WebGL2 pass, over the video area only, identical in preview and both exporters; an export whose grade can't be rendered stops with a message.
 
 Verified: the GPU pass matched the CPU reference exactly (0/255) for wheels and sliders, within 1/255 for all curves, and within 1/255 for everything combined with a LUT at 60%, over 57,600 pixels each. In Chromium, a grade made through the UI (Gain puck dragged toward orange, Lift master −0.3, Saturation 130%, a Y-curve point clicked at 0.5 → 0.62) and exported at 1080×1920 matched the CPU reference on the same frame within 1.42/255 mean, while the grade itself changed that frame by 9.65/255. 
+## Basic correction and HSL secondary
+
+Both are in **Colour wheels & curves**, in the Shorts editor and per clip in Sequence Studio, and run in the same GPU pass as the wheels and curves.
+
+**Basic** (above the wheels):
+- **Exposure:** ±3 stops: each stop doubles or halves the levels, before anything else.
+- **Highlights, Shadows, Whites and Blacks:** a smooth tone curve on luma. Shadows and Highlights move the quarter and three-quarter points. Whites and Blacks move the end points: positive Whites clips the brightest values to white, and negative Blacks crushes the darkest to black. The curve never turns back on itself, whatever the combination. It changes brightness only, so colours keep their hue.
+- **Vibrance:** saturation that favours muted colours. At +100 %, grey-ish colours roughly double in saturation while already-vivid ones barely change. Negative values mute the weakest colours first.
+
+**HSL secondary** (under the curves): **Add HSL secondary** picks out one colour range and changes only that, for example to make a green shirt blue or to warm up skin without touching the background.
+- **Qualifier:** Hue (with **Pick** to sample the screen in Chrome and Edge), Hue width (up to "All hues"), Saturation from/to, Luma from/to, and Softness for a gradual edge on all three. **Invert** adjusts everything except the selection.
+- **Adjust:** Hue shift (±180°), Selection saturation (0–200 %) and Lightness.
+- **Show matte** turns the preview into the selection: white where the adjustment applies fully, black where it doesn't, grey in between, so you can tune the qualifier. It's only a viewing aid: it isn't saved and never reaches an export, even one started while it's on. With a grading mask, the matte shows the mask's effect too.
+- The secondary qualifies the clip's **original** colours, so the wheels and curves don't shift what it selects. Its result is mixed through the grading mask, if any.
+
+Basic and secondary settings are saved with the project and in `.reelseq.json`, are copied by **Apply to all** and **Paste attributes** (with the grade), and invalid values are clamped or dropped on load.
+
+Verified in Chromium on a still of 12 colour patches in Sequence Studio, at a 720p preview:
+- **Basic:** Exposure +0.5, Shadows +40, Highlights −30, Blacks +20, Whites −20 and Vibrance +50 matched the CPU reference exactly (0/255) on every patch.
+- **Secondary:** a green selection shifted by +120°, at 50 % saturation and +10 lightness, also matched it exactly. The three green patches changed (the 96° yellow-green one partly, in the soft edge) and the other nine were left exactly as the basic correction made them.
+- **Matte and invert:** the matte matched the qualifier exactly (255 on the greens, 220 on the edge patch, 0 elsewhere), and Invert matched it exactly too.
+- **Export:** a 720p export started with the matte showing came out graded, within 4 levels of the graded preview, and the matte stayed on afterwards. The grade survived a reload.
+
+Unit tests cover exposure, the tone curve's shape and monotonicity, vibrance, the qualifier (hue wrap-around, saturation and luma limits, softness, invert), adjusting only the selection, validation, and the matte being preview-only.
+
 ## Scopes
 
 **Color → Scopes** shows live scopes of the graded preview frame:

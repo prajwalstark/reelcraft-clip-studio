@@ -11,10 +11,13 @@ import {
   gradeActive,
   primaryParams,
   readColorGrade,
+  secondaryParams,
   type ColorGrade,
 } from "./primaries";
 
 export interface Gradable {
+  /** The clip's id, for the matte view. */
+  id?: string;
   colorGrade?: ColorGrade | undefined;
   grade?: GradeSettings | undefined;
 }
@@ -51,12 +54,29 @@ function curveTable(curves: ColorGrade["curves"]) {
   return hit;
 }
 
+// The clip whose HSL secondary matte is shown instead of its picture (preview only).
+let matteClip: string | null = null;
+const matteListeners = new Set<() => void>();
+/** Show (or, with null, stop showing) a clip's secondary matte in previews. */
+export function setMatteView(id: string | null) {
+  if (matteClip === id) return;
+  matteClip = id;
+  for (const f of matteListeners) f();
+}
+export const matteView = () => matteClip;
+export function onMatteView(f: () => void) {
+  matteListeners.add(f);
+  return () => void matteListeners.delete(f);
+}
+
 /**
  * What the GPU grading pass should apply, or null when nothing is active. `time` is the source
- * time being drawn (seconds into the media file), for an animated mask.
+ * time being drawn (seconds into the media file), for an animated mask. Only a `preview` draw
+ * can show the secondary's matte; exports never do.
  */
-export function gradeJobFor(x: Gradable, time?: number | null): GradeJob | null {
-  const cg = x.colorGrade && gradeActive(x.colorGrade) ? x.colorGrade : null;
+export function gradeJobFor(x: Gradable, time?: number | null, preview = false): GradeJob | null {
+  const matte = preview && matteClip !== null && x.id === matteClip && !!x.colorGrade?.secondary;
+  const cg = x.colorGrade && (gradeActive(x.colorGrade) || matte) ? x.colorGrade : null;
   const g = lookRefOf(x.grade);
   const look = g && g.intensity > 0 ? getLook(g.lookId) : null;
   if (!cg && !look) return null;
@@ -66,6 +86,8 @@ export function gradeJobFor(x: Gradable, time?: number | null): GradeJob | null 
     look,
     intensity: g?.intensity ?? 1,
     mask: cg?.mask ? maskAt(cg.mask, time) : null,
+    secondary: cg?.secondary ? secondaryParams(cg.secondary) : null,
+    matte,
   };
 }
 

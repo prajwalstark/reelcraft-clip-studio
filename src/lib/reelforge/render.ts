@@ -74,6 +74,8 @@ export function drawFrame(
   style: CaptionStyle,
   t: number,
   clip?: Clip,
+  /** A live preview (not an export): may show the HSL secondary's matte. */
+  preview = false,
 ) {
   const motion = clip ? templateFrame(clip, t) : null;
   style = templateCaptionStyle(clip, style);
@@ -91,7 +93,7 @@ export function drawFrame(
     ctx.restore();
     // Colour grade (wheels/curves) and imported look (LUT/CDL), on the GPU over the video area
     // only — before template decorations, titles and captions, so text keeps exact colours.
-    const job = clip ? gradeJob(clip, t) : null;
+    const job = clip ? gradeJob(clip, t, preview) : null;
     if (job) lookRenderer()?.apply(ctx, job, l.dx, l.dy, l.dw, l.dh);
     // Scopes read the graded video here — before decorations, titles and captions.
     tapGradedFrame(ctx, l.dx, l.dy, l.dw, l.dh);
@@ -265,4 +267,5 @@ function drawAnimatedCaptions(
 }
 
 /** What the GPU grading pass should apply for a clip, or null when nothing is active. */
-export const gradeJob = (clip: Clip, t?: number): GradeJob | null => gradeJobFor(clip, t);
+export const gradeJob = (clip: Clip, t?: number, preview = false): GradeJob | null =>
+  gradeJobFor(clip, t, preview);
