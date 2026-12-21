@@ -68,6 +68,7 @@ import { trackMask } from "@/lib/reelforge/grading/track-run";
 import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
 import { NotesPanel } from "./NotesPanel";
 import { BrandKitPanel } from "./BrandKitPanel";
+import { LoudnessPanel } from "./LoudnessPanel";
 import {
   type BrandKit,
   brandPreset,
@@ -470,6 +471,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   const [smartcut, setSmartcut] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [brandOpen, setBrandOpen] = useState(false);
+  const [loudOpen, setLoudOpen] = useState(false);
   // Brand kits live in this browser; load them (and register their fonts) once.
   useEffect(() => void loadKits(), []);
   const kits = useBrandKits();
@@ -535,6 +537,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     setSmartcut(false);
     setAutocap(false);
     setBrandOpen(false);
+    setLoudOpen(false);
     setFocusNote(added);
   };
   const openNote = (noteId: string) => {
@@ -542,6 +545,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     setSmartcut(false);
     setAutocap(false);
     setBrandOpen(false);
+    setLoudOpen(false);
     setFocusNote(noteId);
   };
   /** Smart cut's proposed cuts, drawn over the clip on the timeline while reviewing. */
@@ -1570,6 +1574,16 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             onClose={() => setBrandOpen(false)}
           />
         )}
+        {loudOpen && (
+          <LoudnessPanel
+            sequence={sequence}
+            files={files}
+            frame={frame}
+            setGain={(gain, key) => commit((s) => ({ ...s, outputGain: gain || undefined }), key)}
+            onSeek={seek}
+            onClose={() => setLoudOpen(false)}
+          />
+        )}
         {notesOpen && (
           <NotesPanel
             sequence={sequence}
@@ -1639,6 +1653,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setSmartcut(false);
                 setNotesOpen(false);
                 setBrandOpen(false);
+                setLoudOpen(false);
               }}
             >
               Auto-captions
@@ -1652,6 +1667,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setAutocap(false);
                 setNotesOpen(false);
                 setBrandOpen(false);
+                setLoudOpen(false);
               }}
             >
               Smart cut
@@ -1662,12 +1678,30 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               aria-expanded={brandOpen}
               onClick={() => {
                 setBrandOpen((v) => !v);
+                setLoudOpen(false);
                 setSmartcut(false);
                 setAutocap(false);
                 setNotesOpen(false);
               }}
             >
               Brand kit{projectKit ? ` · ${projectKit.name}` : ""}
+            </button>
+            <button
+              disabled={!!busy}
+              aria-pressed={loudOpen}
+              aria-expanded={loudOpen}
+              onClick={() => {
+                setLoudOpen((v) => !v);
+                setSmartcut(false);
+                setAutocap(false);
+                setNotesOpen(false);
+                setBrandOpen(false);
+              }}
+            >
+              Loudness
+              {sequence.outputGain
+                ? ` · ${sequence.outputGain > 0 ? "+" : ""}${sequence.outputGain.toFixed(1)} dB`
+                : ""}
             </button>
             <button disabled={!!busy} title="Pin a note at the playhead (N)" onClick={newNote}>
               ＋ Note
@@ -1681,6 +1715,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setSmartcut(false);
                 setAutocap(false);
                 setBrandOpen(false);
+                setLoudOpen(false);
               }}
             >
               Notes

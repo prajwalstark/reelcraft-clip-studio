@@ -12,7 +12,7 @@ Reference: [storytold/filmcraft](https://github.com/storytold/filmcraft). This a
 | Colour wheels & curves | Resolve-style Lift / Gamma / Gain / Offset wheels with master sliders, temperature, tint, contrast with pivot, saturation; Custom (Y/R/G/B), Hue vs Hue, Hue vs Sat and Luma vs Sat curves; apply to all clips, reset, undo; same GPU pass as preview and export |
 | Scopes | Waveform (luma), RGB parade, vectorscope (Rec.709 targets, skin-tone line) and histogram with crushed/clipped readout, measured from the graded video before titles and captions |
 | Looks (LUT & CDL) | Import `.cube` (1D/3D), `.3dl` and ASC CDL (`.cdl`/`.cc`/`.ccc`) — e.g. from DaVinci Resolve or Premiere Pro; per-clip look with intensity, apply to all clips, a looks library kept in this browser; GPU (WebGL2) grading of the video area only, identical in preview and export |
-| Audio | Per-clip volume, mute, fade in/out; fades measured in output seconds and scaled to fit short clips |
+| Audio | Per-clip volume, mute, fade in/out; fades measured in output seconds and scaled to fit short clips. Sequence Studio adds loudness metering and normalization ([below](#loudness-in-sequence-studio)) |
 | Speed | 0.5×, 1×, 1.5×, 2×; playback and export use the same speed; output duration and SRT timings adjust |
 | Titles | One timed text overlay per clip, position, size, color and background; suitable for titles/lower thirds |
 | Captions | Manual timed cues, SRT/VTT import, style controls, burn-in toggle, speed-adjusted clip-relative SRT download |
@@ -416,6 +416,33 @@ Select a video or image clip in Sequence Studio and open **Colour** in the inspe
 - Preview and export share the compositor, so exports match the monitor. An export with a clip whose look is missing (or no WebGL2) stops with a message naming the clip instead of dropping the grade. Grades are saved in the sequence and in `.reelseq.json`; malformed values are clamped or dropped on load.
 
 Verified in Chromium with bars on V1 and footage at half size on V2: desaturating V2 left every pixel outside its box unchanged (0.00/255) and made V2 fully grey (chroma 0.00); at 50 % opacity the result matched an exact 50/50 mix of grey V2 over the bars within 0.26/255, so the grade did not leak onto V1. A 720p export's first frame matched the monitor within 2.45/255 mean, the grade survived a reload, and the scopes filled while paused and showed the final value after a burst of slider edits.
+
+## Loudness in Sequence Studio
+
+**Loudness** in the timeline toolbar measures the sequence's mix (every unmuted clip, with its volume, keyframes, fades and crossfades) to ITU-R BS.1770-4 and EBU R128:
+
+- **Measure mix** shows **integrated** loudness (gated: silence and passages more than 10 LU below the rest don't count), **true peak** (oversampled 4×, so peaks between samples count), **loudness range** (EBU Tech 3342), and the loudest **short-term** (3 s) and **momentary** (400 ms) values.
+- The **graph** plots short-term and momentary loudness across the sequence with the target as a dashed line. Click it to move the playhead, or use **Jump to loudest moment**.
+- **Normalize** sets the **output gain** (±24 dB, applied to the whole mix) to reach the chosen target, but never more than lets the true peak reach the ceiling:
+  - Streaming and social (YouTube, Spotify, TikTok): −14 LUFS, −1 dBTP.
+  - Apple Music and podcasts: −16 LUFS, −1 dBTP.
+  - Broadcast, EBU R128: −23 LUFS, −1 dBTP.
+  - Broadcast, ATSC A/85: −24 LUFS, −2 dBTP.
+  - Custom: your own target and ceiling.
+- When the ceiling stops it short of the target, the message says so, and you'd need to lower the loudest moments to get closer. You can also type an output gain. A badge shows how far the mix is from the target, and the panel warns when peaks would clip.
+- After an edit that changes the sound, the measurement is marked out of date until you measure again. Changing only the output gain just shifts the readings.
+- The output gain applies to the preview and to exports, and is saved and validated with the project. It's an undoable edit, it's shown on the toolbar button, and the Premiere/Resolve XML export notes it.
+- **Live meter:** once the sequence has been played, a meter under the program monitor shows the momentary and short-term loudness at the playhead, during playback and when paused. It reads what you hear, output gain included.
+- Measuring runs in a background worker, so the page stays responsive.
+
+Verified on a 30 s stereo test mix with loud, silent, quiet and rising passages (16-bit WAV on A1):
+- **Measurement:** the panel measured −17.3 LUFS integrated, −2.9 dBTP and 16.7 LU, against ffmpeg's `ebur128` −17.3 LUFS, −2.9 dBFS and 16.8 LU.
+- **Normalize:** to −14 LUFS it stopped at +1.9 dB (−15.4 LUFS, true peak −1.0 dBTP) and said the ceiling had stopped it. To EBU R128 it set −5.8 dB, giving −23.1 LUFS ("On target").
+- **Live meter:** at frame 395 it showed −37.6 / −42.0 LUFS, the same as measuring the source offline at that moment.
+- **Export:** the exported file (Opus audio) measured −23.3 LUFS with ffmpeg. The encoder took 0.2 LU off this noise-based test signal.
+- **Editing and reload:** typing −3 set the gain and shifted the readings by the same amount. Changing a clip's volume marked the measurement out of date and disabled Normalize until Undo. The gain survived a reload.
+
+Unit tests check the K-weighting against the BS.1770 coefficients, a 1 kHz tone at −23 dBFS reading −23.0 LUFS, other sample rates and mono, both gates, loudness range, true peak within 0.1 dB from 100 Hz to 20 kHz at any phase, normalizing (target, ceiling and range limits), and saving, staleness and the XML note.
 
 ## Browser limitations and deferred features
 

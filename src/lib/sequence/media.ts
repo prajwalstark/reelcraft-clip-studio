@@ -39,6 +39,7 @@ import {
 } from "./model";
 import { type Look, transitionLook } from "./transitions";
 import { audible, propAt } from "./keyframes";
+import { gainFactor } from "./loudness";
 import { ensureFont, renderTitle, titleAnimAt } from "./titles";
 export type Files = Map<string, File>;
 export const RATE = 48000;
@@ -150,6 +151,33 @@ export async function probe(file: File, signal: AbortSignal): Promise<Asset> {
   }
 }
 
+/**
+ * Everything the mix (before output gain) depends on: when this changes, a loudness
+ * measurement is out of date.
+ */
+export function mixSignature(s: Sequence) {
+  return JSON.stringify([
+    s.fps,
+    totalFrames(s),
+    s.tracks.map((t) => t.muted),
+    s.items
+      .filter((c) => !c.title)
+      .map((c) => [
+        c.id,
+        c.assetId,
+        c.track,
+        c.start,
+        c.frames,
+        c.sourceIn,
+        c.volume,
+        c.fadeIn,
+        c.fadeOut,
+        c.keys?.volume,
+        c.transition,
+        s.items.find((x) => x.transition?.from === c.id)?.transition?.frames,
+      ]),
+  ]);
+}
 /** Stereo mix at exact sequence timestamps. Mono is duplicated; multichannel sources use their first two channels. */
 export function mixPacket(
   out: Float32Array[],
@@ -577,7 +605,13 @@ export class MediaSession {
     this.iterators.delete(c.id);
     this.sinks.delete(c.id);
   }
-  async audio(progress: (value: number) => void = () => {}): Promise<AudioBuffer | null> {
+  /**
+   * The sequence's stereo mix at RATE, before the output gain and unclipped (what loudness is
+   * measured on); null when nothing is audible.
+   */
+  async mix(
+    progress: (value: number) => void = () => {},
+  ): Promise<Float32Array<ArrayBuffer>[] | null> {
     const clips = this.s.items.filter(
       (c) => assetOf(this.s, c).hasAudio && audible(c) && !trackOf(this.s, c.track).muted,
     );
@@ -606,9 +640,20 @@ export class MediaSession {
       progress((index + 1) / clips.length);
     }
     this.signal.throwIfAborted();
-    const buffer = new AudioBuffer({ numberOfChannels: 2, length, sampleRate: RATE });
+    return out;
+  }
+  /** The mix as heard and exported: output gain applied, then clipped to full scale. */
+  async audio(progress: (value: number) => void = () => {}): Promise<AudioBuffer | null> {
+    const out = await this.mix(progress);
+    if (!out) return null;
+    const gain = gainFactor(this.s.outputGain ?? 0);
+    const buffer = new AudioBuffer({
+      numberOfChannels: 2,
+      length: out[0]!.length,
+      sampleRate: RATE,
+    });
     out.forEach((data, ch) => {
-      for (let i = 0; i < data.length; i++) data[i] = Math.max(-1, Math.min(1, data[i]!));
+      for (let i = 0; i < data.length; i++) data[i] = Math.max(-1, Math.min(1, data[i]! * gain));
       buffer.copyToChannel(data, ch);
     });
     return buffer;

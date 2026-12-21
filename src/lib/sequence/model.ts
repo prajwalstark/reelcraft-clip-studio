@@ -7,6 +7,7 @@ import { type Note, mapNotes, readNotes } from "./notes";
 import { type Edge, type TransitionKind, readTransitionStyle } from "./transitions";
 import { type BlendMode, type ChromaKey, readBlend, readKey } from "./compositing";
 import { EFFECTS } from "./effects";
+import { MAX_OUTPUT_GAIN } from "./loudness";
 import {
   MAX_CROP,
   type Keyframes,
@@ -102,6 +103,8 @@ export interface Sequence {
   notes?: Note[] | undefined;
   /** The brand kit (kept in this browser) new titles and captions use. */
   brandKitId?: string | undefined;
+  /** Gain on the whole mix in dB (±24; absent = 0), e.g. set by loudness normalization. */
+  outputGain?: number | undefined;
 }
 export const id = () => crypto.randomUUID();
 export const fresh = (): Sequence => ({
@@ -788,5 +791,9 @@ export function parseSequence(value: unknown): Sequence {
   else delete clean.notes;
   if (typeof s.brandKitId !== "string" || !/^[A-Za-z0-9-]{1,40}$/.test(s.brandKitId))
     delete clean.brandKitId;
+  // Output gain is clamped to its range; anything else (or 0) is dropped.
+  if (typeof s.outputGain === "number" && Number.isFinite(s.outputGain) && s.outputGain !== 0)
+    clean.outputGain = Math.max(-MAX_OUTPUT_GAIN, Math.min(MAX_OUTPUT_GAIN, s.outputGain));
+  else delete clean.outputGain;
   return cleanTransitions(clean);
 }
