@@ -473,6 +473,28 @@ This also fixed an older mixing bug. Where two decoded audio packets meet, round
 
 Unit tests cover the pan law (centre unity, each side, halfway), faders in dB with the bottom silent, mute and solo (mute wins), clamping and rounding, loading saved settings, the loudness staleness check, the XML notes and disabled tracks, applying the fader and balance per channel, unheard tracks adding nothing, packet edges writing each sample once, and the meter readings.
 
+## WAV export in Sequence Studio
+
+**Export WAV ↓** in Sequence Studio's header saves the sequence's sound on its own as a 48 kHz stereo WAV file. It is the same mix as the preview, Loudness and video exports: clip volumes, keyframes, fades, crossfades, audio effects, the track mixer and the output gain. Pick the format in the menu next to it (24-bit by default):
+
+- **WAV 16-bit:** CD quality and plays everywhere. It's dithered with triangular (TPDF) noise of ±1 LSB, so quiet fades don't turn into distortion, but exact digital silence stays silent.
+- **WAV 24-bit:** for masters and for further editing. Samples are rounded to 24 bits, with no audible quantization.
+- **WAV 32-bit float:** keeps everything, including peaks above full scale, so nothing is lost if the mix is too hot.
+
+Details:
+- The file runs the length of the sequence, from 0 to the last clip, so it lines up with a video export of the same sequence. Its name is the sequence's name with `.wav`, and an INFO chunk carries the sequence name as the title and ReelCraft as the software.
+- **Overs:** if the mix goes above 0 dBFS, a 16- or 24-bit file is clipped at full scale and a warning says by how much, suggesting a lower output gain (Mixer or Loudness) or 32-bit float. A float file keeps the overs, with a reminder to turn the output gain down before delivery.
+- Only clips that are heard need their media files: picture-only clips, muted or soloed-out tracks and clips at zero volume can stay unlinked. If nothing is heard, it says so instead of writing a silent file.
+- It's quick, because no video is decoded or encoded. A decoding problem stops the export with an error rather than leaving a gap.
+
+Verified in Chromium with an 8 s video on V1 (1 kHz tone, AAC) and a 16-bit WAV on A1 (440 Hz), with A1 at −6 dB and V1 balanced full left:
+- **Files:** all three formats came out at 384,000 frames (8.000 s) of 48 kHz stereo. ffprobe read them as `pcm_s16le`, `pcm_s24le` and `pcm_f32le`, with the sequence name as title and ReelCraft as encoder. Each export took under half a second.
+- **Accuracy:** the right channel (A1 only) matched the source WAV × −6 dB within 1 LSB at 16-bit (the dither) and at 24-bit, and within float precision (3 × 10⁻⁸) at 32-bit. The left channel measured −14.08 dB RMS and −8.14 dBFS peak in every format, the same as the video export.
+- **Overs:** with +12 dB of output gain, the 24-bit file clipped at 0 dBFS and the warning gave the peak as +3.9 dBFS. The 32-bit float file kept peaks of +3.86 dBFS.
+- **Nothing heard:** with only an empty track soloed, the export reported that nothing is heard and wrote no file. **Export WAV** is disabled until there's a clip with sound. The header wraps cleanly at phone width.
+
+Unit tests cover the RIFF/WAVE header fields for PCM and float (with its `fact` chunk), round trips at 24-bit and float, padding of odd-length data, the dither's error (no DC, ¼ LSB² power, at most 1.5 LSB) and untouched silence, deterministic output, clipping in PCM against overs kept in float, the INFO chunk's ASCII text, the accepted bit depths, and the export's refusals (empty sequence, nothing heard, an unlinked file that's heard).
+
 ## Loudness in Sequence Studio
 
 **Loudness** in the timeline toolbar measures the sequence's mix (every clip that's heard, with its volume, keyframes, fades, crossfades and effects, and the mixer's track faders and balance) to ITU-R BS.1770-4 and EBU R128:
