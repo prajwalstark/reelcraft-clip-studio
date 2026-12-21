@@ -28,6 +28,7 @@ import {
   changeFps,
   snapFrame,
   videoTrack,
+  trackHeard,
   trackOf,
   assetOf,
   transitionFrames,
@@ -70,6 +71,7 @@ import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
 import { NotesPanel } from "./NotesPanel";
 import { BrandKitPanel } from "./BrandKitPanel";
 import { LoudnessPanel } from "./LoudnessPanel";
+import { MixerPanel } from "./MixerPanel";
 import {
   type BrandKit,
   brandPreset,
@@ -473,6 +475,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   const [notesOpen, setNotesOpen] = useState(false);
   const [brandOpen, setBrandOpen] = useState(false);
   const [loudOpen, setLoudOpen] = useState(false);
+  const [mixerOpen, setMixerOpen] = useState(false);
   // Brand kits live in this browser; load them (and register their fonts) once.
   useEffect(() => void loadKits(), []);
   const kits = useBrandKits();
@@ -539,6 +542,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     setAutocap(false);
     setBrandOpen(false);
     setLoudOpen(false);
+    setMixerOpen(false);
     setFocusNote(added);
   };
   const openNote = (noteId: string) => {
@@ -547,6 +551,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     setAutocap(false);
     setBrandOpen(false);
     setLoudOpen(false);
+    setMixerOpen(false);
     setFocusNote(noteId);
   };
   /** Smart cut's proposed cuts, drawn over the clip on the timeline while reviewing. */
@@ -1578,6 +1583,14 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             onClose={() => setBrandOpen(false)}
           />
         )}
+        {mixerOpen && (
+          <MixerPanel
+            sequence={sequence}
+            frame={frame}
+            commit={commit}
+            onClose={() => setMixerOpen(false)}
+          />
+        )}
         {loudOpen && (
           <LoudnessPanel
             sequence={sequence}
@@ -1658,6 +1671,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setNotesOpen(false);
                 setBrandOpen(false);
                 setLoudOpen(false);
+                setMixerOpen(false);
               }}
             >
               Auto-captions
@@ -1672,6 +1686,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setNotesOpen(false);
                 setBrandOpen(false);
                 setLoudOpen(false);
+                setMixerOpen(false);
               }}
             >
               Smart cut
@@ -1683,6 +1698,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               onClick={() => {
                 setBrandOpen((v) => !v);
                 setLoudOpen(false);
+                setMixerOpen(false);
                 setSmartcut(false);
                 setAutocap(false);
                 setNotesOpen(false);
@@ -1692,10 +1708,26 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             </button>
             <button
               disabled={!!busy}
+              aria-pressed={mixerOpen}
+              aria-expanded={mixerOpen}
+              onClick={() => {
+                setMixerOpen((v) => !v);
+                setLoudOpen(false);
+                setSmartcut(false);
+                setAutocap(false);
+                setNotesOpen(false);
+                setBrandOpen(false);
+              }}
+            >
+              Mixer{sequence.tracks.some((t) => t.solo) ? " · Solo" : ""}
+            </button>
+            <button
+              disabled={!!busy}
               aria-pressed={loudOpen}
               aria-expanded={loudOpen}
               onClick={() => {
                 setLoudOpen((v) => !v);
+                setMixerOpen(false);
                 setSmartcut(false);
                 setAutocap(false);
                 setNotesOpen(false);
@@ -1720,6 +1752,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setAutocap(false);
                 setBrandOpen(false);
                 setLoudOpen(false);
+                setMixerOpen(false);
               }}
             >
               Notes
@@ -1790,8 +1823,18 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           </div>
           {[...sequence.tracks.slice(0, 3).reverse(), ...sequence.tracks.slice(3)].map((t) => (
             <div key={t.id} className="seq-track" style={{ width: width + 140 }}>
-              <div className="seq-track-label">
-                <strong>{t.id}</strong>
+              <div
+                className={`seq-track-label ${!t.muted && !trackHeard(sequence, t.id) ? "silenced" : ""}`}
+                title={
+                  !t.muted && !trackHeard(sequence, t.id)
+                    ? "Silent while another track is soloed"
+                    : undefined
+                }
+              >
+                <strong>
+                  {t.id}
+                  {t.solo && <span className="seq-solo-badge">S</span>}
+                </strong>
                 <div>
                   <button
                     disabled={!!busy}

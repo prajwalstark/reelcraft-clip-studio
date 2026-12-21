@@ -266,7 +266,7 @@ describe("clips with audio effects", () => {
       } as unknown as AudioBuffer,
     };
     const local = [new Float32Array(RATE), new Float32Array(RATE)];
-    mixPacket(local, packet, s, s.items[0]!, 0, { offset: RATE });
+    mixPacket(local, packet, s, s.items[0]!, 0, { offset: RATE, unity: true });
     expect(local[0]![0]).toBe(0.25);
     expect(local[1]![RATE / 2]).toBe(0.25);
   });

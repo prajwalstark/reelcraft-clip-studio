@@ -449,9 +449,33 @@ Verified in Chromium on a 7 s stereo WAV (3 s of 50 Hz rumble under a 1 kHz tone
 
 Unit tests cover each filter's response against the cookbook formulas, real samples filtered by the predicted amount, the compressor's knee and its gain reduction, the gate opening, holding, closing and reopening, stereo linking, when effects count as active, validation and clamping, only clips with sound keeping effects, pasting, the loudness staleness check and the XML note.
 
+## Track mixer in Sequence Studio
+
+**Mixer** in the timeline toolbar opens a channel strip for each track's sound — V1–V3 (the sound of video clips on those tracks) and A1–A3 — and one for the output:
+
+- **Fader:** −∞ (the bottom, −60 dB) to +12 dB in 0.5 dB steps. Double-click returns it to 0 dB. It scales everything on the track, on top of each clip's volume, keyframes, fades and effects.
+- **Balance:** L 100 to R 100, double-click to centre. It uses a constant-power pan law that is unity at the centre: turning towards one side keeps that side at full level and lowers the other (−3 dB at the halfway point, silent at the end), so a centred track sounds the same as before.
+- **Mute** (the same switch as the timeline's track mute) and **Solo**. While any track is soloed, only soloed tracks are heard; a muted track stays silent even if soloed. The toolbar button says **Mixer · Solo** and the timeline greys the track names that solo silences.
+- **Meters:** each strip has a stereo peak meter (−60 to 0 dBFS, red past 0) at the playhead, plus the track's highest peak. They read the mix that last played: press Play, and they follow the playhead whether playing or paused. After an edit they wait for the next Play, as playback does.
+- **Output:** the strip for the whole mix carries the output gain (the same setting **Loudness** normalizes) and its meter, measured before the final clip at full scale. When the output goes over 0 dBFS the panel warns that it will clip.
+- **Reset faders, balance & solo** puts every track back to 0 dB, centre and no solo (mutes stay).
+- Preview, Loudness, auto-captions and exports all hear the same mix. Every change is undoable (dragging a fader is one step), and the settings are saved and validated with the project (values clamped and rounded).
+- The Premiere/Resolve XML export lists fader and balance settings in its notes so you can set the track levels there, and exports tracks that solo silences as disabled.
+
+Verified in Chromium with a video clip on V1 (1 kHz tone at −12 dBFS, AAC) and a WAV on A1 (440 Hz at −12 dBFS), with A1 at −6 dB and V1 balanced full left:
+- **Meters:** A1 peaked at −18.0 dBFS on both sides. V1 read −11.1, which is the AAC encoder's start transient in the source file (ffmpeg measures −11.14 for the file itself). The output peaked at −8.1.
+- **Loudness and export:** the Loudness panel measured −13.5 LUFS and −8.1 dBTP. ffmpeg's `ebur128` gave the exported file the same −13.5 LUFS and −8.1 dBFS. In the steady part of the export, the right channel held only A1 (RMS −21.05 dB against −21.07 expected) and the left both tones (−14.07 against −14.08).
+- **Solo:** soloing A1 left only its tone: −18.7 LUFS, −18.0 dBTP, which is correct for a −18 dBFS sine in both channels.
+- **Output gain:** +24 dB pushed the output meter to +6.0 dBFS and showed the clip warning. Double-clicking the output fader set the gain back to 0.
+- **Editing:** Undo, a reload and **Reset** all kept the right settings. At phone width the strips scroll sideways inside the panel without widening the page.
+
+This also fixed an older mixing bug. Where two decoded audio packets meet, rounding in their timestamps could make both write the same sample and double it — a one-sample click, about 6 dB over the real peak, seen with AAC sources. The mixer's V1 meter first showed it (−7.0 instead of −12). Packet edges now snap to whole samples.
+
+Unit tests cover the pan law (centre unity, each side, halfway), faders in dB with the bottom silent, mute and solo (mute wins), clamping and rounding, loading saved settings, the loudness staleness check, the XML notes and disabled tracks, applying the fader and balance per channel, unheard tracks adding nothing, packet edges writing each sample once, and the meter readings.
+
 ## Loudness in Sequence Studio
 
-**Loudness** in the timeline toolbar measures the sequence's mix (every unmuted clip, with its volume, keyframes, fades and crossfades) to ITU-R BS.1770-4 and EBU R128:
+**Loudness** in the timeline toolbar measures the sequence's mix (every clip that's heard, with its volume, keyframes, fades, crossfades and effects, and the mixer's track faders and balance) to ITU-R BS.1770-4 and EBU R128:
 
 - **Measure mix** shows **integrated** loudness (gated: silence and passages more than 10 LU below the rest don't count), **true peak** (oversampled 4×, so peaks between samples count), **loudness range** (EBU Tech 3342), and the loudest **short-term** (3 s) and **momentary** (400 ms) values.
 - The **graph** plots short-term and momentary loudness across the sequence with the target as a dashed line. Click it to move the playhead, or use **Jump to loudest moment**.

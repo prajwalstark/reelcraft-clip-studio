@@ -36,6 +36,10 @@ import {
   end,
   placement,
   transitionFrames,
+  trackGains,
+  trackHeard,
+  TRACK_IDS,
+  type TrackId,
 } from "./model";
 import { type Look, transitionLook } from "./transitions";
 import { audible, propAt } from "./keyframes";
@@ -160,7 +164,7 @@ export function mixSignature(s: Sequence) {
   return JSON.stringify([
     s.fps,
     totalFrames(s),
-    s.tracks.map((t) => t.muted),
+    s.tracks.map((t) => [trackHeard(s, t.id), t.gain, t.pan]),
     s.items
       .filter((c) => !c.title)
       .map((c) => [
@@ -181,9 +185,10 @@ export function mixSignature(s: Sequence) {
   ]);
 }
 /**
- * Stereo mix at exact sequence timestamps. Mono is duplicated; multichannel sources use their
- * first two channels. With `local`, `out` holds just this clip from sample `local.offset`,
- * at unity gain (for its effects, before the volume and fades are applied).
+ * Stereo mix at exact sequence timestamps, with the clip's level and its track's fader and
+ * balance. Mono is duplicated; multichannel sources use their first two channels. With `local`,
+ * `out` starts at sample `local.offset`; `unity` leaves out every gain (a clip gathered for its
+ * effects, before its volume and fades are applied).
  */
 export function mixPacket(
   out: Float32Array[],
@@ -191,36 +196,41 @@ export function mixPacket(
   s: Sequence,
   c: Item,
   origin: number,
-  local?: { offset: number },
+  local?: { offset: number; unity?: boolean },
 ) {
   const offset = local?.offset ?? 0;
   const sourceStart = origin + c.sourceIn,
     timelineStart = c.start / s.fps;
+  // Packet times are floats (0.064 s × 48 kHz = 3072.0000000001): snap near-integers so one
+  // packet's end and the next one's start land on the same sample, never both writing it.
+  const sample = (seconds: number) => Math.ceil(seconds * RATE - 1e-6);
   const first = Math.max(
     offset,
-    Math.ceil(timelineStart * RATE),
-    Math.ceil((timelineStart + packet.timestamp - sourceStart) * RATE),
+    sample(timelineStart),
+    sample(timelineStart + packet.timestamp - sourceStart),
   );
   const last = Math.min(
     offset + out[0]!.length,
-    Math.ceil((end(c) / s.fps) * RATE),
-    Math.ceil((timelineStart + packet.timestamp + packet.duration - sourceStart) * RATE),
+    sample(end(c) / s.fps),
+    sample(timelineStart + packet.timestamp + packet.duration - sourceStart),
   );
   const channels = out.map((_, ch) =>
     packet.buffer.getChannelData(Math.min(ch, packet.buffer.numberOfChannels - 1)),
   );
-  const gainAt = levelAt(s, c, true);
+  const gainAt = levelAt(s, c, true),
+    unity = !!local?.unity,
+    sides = unity ? [1, 1] : trackGains(s, c.track);
   for (let n = first; n < last; n++) {
     const p =
       (n / RATE - timelineStart + sourceStart - packet.timestamp) * packet.buffer.sampleRate;
     const i = Math.max(0, Math.floor(p)),
       f = p - i;
     if (i >= packet.buffer.length) continue;
-    const gain = local ? 1 : gainAt((n / RATE) * s.fps);
+    const gain = unity ? 1 : gainAt((n / RATE) * s.fps);
     for (let ch = 0; ch < out.length; ch++) {
       const data = channels[ch]!;
       out[ch]![n - offset]! +=
-        (data[i]! * (1 - f) + data[Math.min(i + 1, data.length - 1)]! * f) * gain;
+        (data[i]! * (1 - f) + data[Math.min(i + 1, data.length - 1)]! * f) * gain * sides[ch]!;
     }
   }
 }
@@ -614,73 +624,126 @@ export class MediaSession {
     this.iterators.delete(c.id);
     this.sinks.delete(c.id);
   }
+  /** Peak meters from the last mix: per track (after fader and balance) and the output. */
+  levels: MixLevels | null = null;
   /**
    * The sequence's stereo mix at RATE, before the output gain and unclipped (what loudness is
-   * measured on); null when nothing is audible.
+   * measured on); null when nothing is audible. Tracks are mixed one at a time so each can be
+   * metered.
    */
   async mix(
     progress: (value: number) => void = () => {},
   ): Promise<Float32Array<ArrayBuffer>[] | null> {
-    const clips = this.s.items.filter(
-      (c) => assetOf(this.s, c).hasAudio && audible(c) && !trackOf(this.s, c.track).muted,
+    const s = this.s;
+    const clips = s.items.filter(
+      (c) => assetOf(s, c).hasAudio && audible(c) && trackGains(s, c.track).some((g) => g > 0),
     );
+    this.levels = null;
     if (!clips.length) return null;
-    const length = Math.ceil((totalFrames(this.s) / this.s.fps) * RATE),
-      out = [new Float32Array(length), new Float32Array(length)];
-    for (let index = 0; index < clips.length; index++) {
-      const c = clips[index]!,
-        a = assetOf(this.s, c),
-        track = await bounded(this.input(a).getPrimaryAudioTrack(), this.signal);
-      if (!track || !(await bounded(track.canDecode(), this.signal)))
-        throw new Error(`Cannot decode audio in ${a.name}; export stopped to avoid losing sound.`);
-      const iterator = new AudioBufferSink(track).buffers(
-        a.origin + c.sourceIn,
-        a.origin + c.sourceIn + c.frames / this.s.fps,
-      );
-      // A clip with effects is gathered on its own, processed, then mixed in with its volume.
-      const fx = fxActive(c.audioFx) ? c.audioFx : null;
-      const first = Math.ceil((c.start / this.s.fps) * RATE),
-        last = Math.min(length, Math.ceil((end(c) / this.s.fps) * RATE)),
-        clip = fx ? [0, 1].map(() => new Float32Array(Math.max(0, last - first))) : null;
-      try {
-        while (true) {
-          const next = await bounded(iterator.next(), this.signal);
-          if (next.done) break;
-          if (clip) mixPacket(clip, next.value, this.s, c, a.origin, { offset: first });
-          else mixPacket(out, next.value, this.s, c, a.origin);
-        }
-      } finally {
-        void iterator.return().catch(() => {});
+    const length = Math.ceil((totalFrames(s) / s.fps) * RATE),
+      out = [new Float32Array(length), new Float32Array(length)],
+      blocks = Math.ceil(length / METER_BLOCK),
+      tracks = new Map<TrackId, Float32Array[]>();
+    const at = (frame: number) => Math.min(length, Math.ceil((frame / s.fps) * RATE));
+    let done = 0;
+    for (const t of TRACK_IDS) {
+      const own = clips.filter((c) => c.track === t);
+      if (!own.length) continue;
+      const first = Math.min(...own.map((c) => at(c.start))),
+        last = Math.max(...own.map((c) => at(end(c)))),
+        bus = [new Float32Array(last - first), new Float32Array(last - first)];
+      for (const c of own) {
+        await this.mixClip(bus, c, first);
+        progress(++done / clips.length);
       }
-      if (fx && clip) {
-        processAudioFx(clip, fx, RATE);
-        const gainAt = levelAt(this.s, c, true);
-        for (let n = first; n < last; n++) {
-          const gain = gainAt((n / RATE) * this.s.fps);
-          if (gain) for (let ch = 0; ch < 2; ch++) out[ch]![n]! += clip[ch]![n - first]! * gain;
+      const peaks = [new Float32Array(blocks), new Float32Array(blocks)];
+      bus.forEach((data, ch) => {
+        const target = out[ch]!,
+          meter = peaks[ch]!;
+        for (let i = 0; i < data.length; i++) {
+          const v = data[i]!,
+            n = first + i,
+            b = (n / METER_BLOCK) | 0;
+          target[n]! += v;
+          if (Math.abs(v) > meter[b]!) meter[b] = Math.abs(v);
         }
-      }
-      progress((index + 1) / clips.length);
+      });
+      tracks.set(t, peaks);
     }
     this.signal.throwIfAborted();
+    this.levels = { step: METER_BLOCK / RATE, tracks, output: null };
     return out;
+  }
+  /** One clip into `bus` (which starts at sample `offset`), through its effects if it has any. */
+  private async mixClip(bus: Float32Array[], c: Item, offset: number) {
+    const s = this.s,
+      a = assetOf(s, c),
+      track = await bounded(this.input(a).getPrimaryAudioTrack(), this.signal);
+    if (!track || !(await bounded(track.canDecode(), this.signal)))
+      throw new Error(`Cannot decode audio in ${a.name}; export stopped to avoid losing sound.`);
+    const iterator = new AudioBufferSink(track).buffers(
+      a.origin + c.sourceIn,
+      a.origin + c.sourceIn + c.frames / s.fps,
+    );
+    // A clip with effects is gathered on its own, processed, then mixed in with its volume.
+    const fx = fxActive(c.audioFx) ? c.audioFx : null;
+    const first = Math.ceil((c.start / s.fps) * RATE),
+      last = Math.min(offset + bus[0]!.length, Math.ceil((end(c) / s.fps) * RATE)),
+      clip = fx ? [0, 1].map(() => new Float32Array(Math.max(0, last - first))) : null;
+    try {
+      while (true) {
+        const next = await bounded(iterator.next(), this.signal);
+        if (next.done) break;
+        if (clip) mixPacket(clip, next.value, s, c, a.origin, { offset: first, unity: true });
+        else mixPacket(bus, next.value, s, c, a.origin, { offset });
+      }
+    } finally {
+      void iterator.return().catch(() => {});
+    }
+    if (fx && clip) {
+      processAudioFx(clip, fx, RATE);
+      const gainAt = levelAt(s, c, true),
+        sides = trackGains(s, c.track);
+      for (let n = first; n < last; n++) {
+        const gain = gainAt((n / RATE) * s.fps);
+        if (gain)
+          for (let ch = 0; ch < 2; ch++)
+            bus[ch]![n - offset]! += clip[ch]![n - first]! * gain * sides[ch]!;
+      }
+    }
   }
   /** The mix as heard and exported: output gain applied, then clipped to full scale. */
   async audio(progress: (value: number) => void = () => {}): Promise<AudioBuffer | null> {
     const out = await this.mix(progress);
     if (!out) return null;
-    const gain = gainFactor(this.s.outputGain ?? 0);
-    const buffer = new AudioBuffer({
-      numberOfChannels: 2,
-      length: out[0]!.length,
-      sampleRate: RATE,
-    });
+    const gain = gainFactor(this.s.outputGain ?? 0),
+      length = out[0]!.length,
+      output = [0, 1].map(() => new Float32Array(Math.ceil(length / METER_BLOCK)));
+    const buffer = new AudioBuffer({ numberOfChannels: 2, length, sampleRate: RATE });
     out.forEach((data, ch) => {
-      for (let i = 0; i < data.length; i++) data[i] = Math.max(-1, Math.min(1, data[i]! * gain));
+      const meter = output[ch]!;
+      for (let i = 0; i < data.length; i++) {
+        const v = data[i]! * gain,
+          b = (i / METER_BLOCK) | 0;
+        // The meter shows overs (above 0 dBFS) before they're clipped away.
+        if (Math.abs(v) > meter[b]!) meter[b] = Math.abs(v);
+        data[i] = Math.max(-1, Math.min(1, v));
+      }
       buffer.copyToChannel(data, ch);
     });
+    if (this.levels) this.levels.output = output;
     return buffer;
   }
+}
+/** Samples per meter reading (50 ms at 48 kHz). */
+export const METER_BLOCK = 2400;
+export interface MixLevels {
+  /** Seconds per reading. */
+  step: number;
+  /** Peak (linear) per reading, [left, right], for each track with sound in the mix. */
+  tracks: Map<TrackId, Float32Array[]>;
+  /** The output after the output gain (before clipping), once `audio()` has run. */
+  output: Float32Array[] | null;
 }
 export async function exportSequence(
   s: Sequence,
@@ -701,7 +764,7 @@ export async function exportSequence(
   try {
     progress("Checking export support…");
     const needsAudio = s.items.some(
-      (c) => assetOf(s, c).hasAudio && audible(c) && !trackOf(s, c.track).muted,
+      (c) => assetOf(s, c).hasAudio && audible(c) && trackGains(s, c.track).some((g) => g > 0),
     );
     const size = dimensions(s, res),
       quality = new Quality({ bitrate: res === 2160 ? 32e6 : res === 1080 ? 8e6 : 4e6 }),

@@ -13,6 +13,7 @@ import {
   dimensions,
   end,
   transitionFrames,
+  trackHeard,
 } from "./model";
 import type { TransitionKind } from "./transitions";
 import { propAt } from "./keyframes";
@@ -217,7 +218,7 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
     for (const lane of lanes(s, t, sound))
       audioTracks.push(
         trackXml(lane, "audio", audioTracks.length + 1, {
-          enabled: !track(t).muted,
+          enabled: trackHeard(s, t),
           locked: track(t).locked,
         }),
       );
@@ -281,6 +282,18 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
       : "",
   ])
     if (line) notes.push(line);
+  const mixed = s.tracks.filter((t) => t.gain || t.pan);
+  if (mixed.length)
+    notes.push(
+      `Track mixer settings (${mixed
+        .map(
+          (t) =>
+            `${t.id} ${t.gain ? `${t.gain > 0 ? "+" : ""}${t.gain.toFixed(1)} dB` : ""}${t.gain && t.pan ? ", " : ""}${t.pan ? `pan ${t.pan < 0 ? "L" : "R"}${Math.round(Math.abs(t.pan) * 100)}` : ""}`,
+        )
+        .join("; ")}) — set the track levels there`,
+    );
+  if (s.tracks.some((t) => t.solo))
+    notes.push("Soloed tracks: the other tracks' sound is exported disabled");
   if (s.outputGain)
     notes.push(
       `Output gain of ${s.outputGain > 0 ? "+" : ""}${s.outputGain.toFixed(1)} dB — apply it to the mix there`,
