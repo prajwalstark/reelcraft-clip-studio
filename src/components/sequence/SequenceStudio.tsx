@@ -1,4 +1,11 @@
-import { memo, useEffect, useRef, useState, type DragEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { toast } from "sonner";
 import { GradeControls } from "@/components/reelforge/ColorGradePanel";
 import { LookControls } from "@/components/reelforge/LooksPanel";
@@ -87,6 +94,20 @@ import { addNote, notesAt, sortNotes, timecode } from "@/lib/sequence/notes";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
+import {
+  TRIM_TOOLS,
+  type EdgeMode,
+  type Side,
+  type TrimTool,
+  edgeRange,
+  extendTo,
+  rippleTrimTo,
+  slideItem,
+  slideRange,
+  slipItem,
+  slipRange,
+  trimEdge,
+} from "@/lib/sequence/trim";
 import "./sequence.css";
 const STORAGE = "reelcraft-sequence-v1";
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -368,6 +389,8 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     [zoom, setZoom] = useState(40),
     [resolution, setResolution] = useState<720 | 1080 | 2160>(2160),
     [wavBits, setWavBits] = useState<WavBits>(24),
+    [tool, setTool] = useState<TrimTool>("select"),
+    [trimHud, setTrimHud] = useState<{ text: string; x: number; y: number } | null>(null),
     [storageError, setStorageError] = useState(""),
     [restoring, setRestoring] = useState(0),
     [keepMedia, setKeepMediaState] = useState(true);
@@ -588,19 +611,181 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       description: "Select other clips, then Paste attributes (Ctrl/⌘+Alt+V).",
     });
   };
+  /** Q / W ripple-trim the selected clip's start / end to the playhead; E extends to it. */
+  const trimToPlayhead = (c: Item, which: "q" | "w" | "e") => {
+    const changed = commit((s) =>
+      which === "e"
+        ? extendTo(s, c.id, frame)
+        : rippleTrimTo(s, c.id, which === "q" ? "in" : "out", frame),
+    );
+    // After Q the picture that was at the playhead now starts the clip: follow it.
+    if (changed && which === "q") seek(c.start);
+  };
+  // A trim, roll, slip or slide drag: computed from the sequence as it was when the drag
+  // started, so it's one undo step and moving back to where it started undoes it.
+  const gesture = useRef<{
+    item: string;
+    kind: EdgeMode | "slip" | "slide";
+    side?: Side | undefined;
+    base: Sequence;
+    x0: number;
+    frame0: number;
+    pointer: number;
+    key: string;
+  } | null>(null);
+  const startTrim = (
+    e: ReactPointerEvent<HTMLElement>,
+    c: Item,
+    kind: EdgeMode | "slip" | "slide",
+    side?: Side,
+  ) => {
+    if (busy || e.button !== 0 || trackOf(sequence, c.track).locked) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pick(c, false);
+    gesture.current = {
+      item: c.id,
+      kind,
+      side,
+      base: seqRef.current,
+      x0: e.clientX,
+      frame0: frame,
+      pointer: e.pointerId,
+      key: `drag:trim:${crypto.randomUUID()}`,
+    };
+  };
+  const moveTrim = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = gesture.current;
+    if (!g || e.pointerId !== g.pointer) return;
+    const base = g.base,
+      fps = base.fps,
+      c = base.items.find((x) => x.id === g.item);
+    if (!c) return;
+    let d = Math.round(((e.clientX - g.x0) / zoom) * fps);
+    // Snap the moving edge (both edges for a slide) to the playhead and other edit points;
+    // Alt turns snapping off.
+    if (g.kind !== "slip" && !e.altKey) {
+      const edges = g.kind === "slide" ? [c.start, end(c)] : [g.side === "in" ? c.start : end(c)];
+      const points = [
+        0,
+        g.frame0,
+        ...base.items.filter((x) => x.id !== c.id).flatMap((x) => [x.start, end(x)]),
+      ];
+      const tolerance = Math.max(1, Math.round((6 / zoom) * fps));
+      let best: number | null = null;
+      for (const edge of edges)
+        for (const p of points) {
+          const to = p - edge;
+          if (
+            Math.abs(to - d) <= tolerance &&
+            (best === null || Math.abs(to - d) < Math.abs(best - d))
+          )
+            best = to;
+        }
+      if (best !== null) d = best;
+    }
+    const range =
+      g.kind === "slip"
+        ? slipRange(base, c.id)
+        : g.kind === "slide"
+          ? slideRange(base, c.id)
+          : edgeRange(base, c.id, g.side!, g.kind);
+    const limited = d < range.lo || d > range.hi;
+    d = Math.min(range.hi, Math.max(range.lo, d));
+    const next =
+      g.kind === "slip"
+        ? slipItem(base, c.id, d)
+        : g.kind === "slide"
+          ? slideItem(base, c.id, d)
+          : trimEdge(base, c.id, g.side!, d, g.kind);
+    commit(() => next, g.key);
+    const after = next.items.find((x) => x.id === c.id) ?? c;
+    const tc = (f: number) => timecode(f, fps),
+      src = (x: Item, offset: number) => tc(Math.round(x.sourceIn * fps) + offset);
+    const label = g.kind === "trim" ? "Trim" : g.kind[0]!.toUpperCase() + g.kind.slice(1);
+    const detail =
+      g.kind === "slip"
+        ? `In ${src(after, 0)} · Out ${src(after, after.frames - 1)}`
+        : g.kind === "slide"
+          ? `Starts ${tc(after.start)}`
+          : g.kind === "roll" && (g.side === "in" ? after.start !== c.start : end(after) !== end(c))
+            ? `Edit at ${tc(g.side === "in" ? after.start : end(after))}`
+            : g.side === "in"
+              ? `In ${src(after, 0)} · ${after.frames} frames`
+              : `Out ${src(after, after.frames - 1)} · ${after.frames} frames`;
+    setTrimHud({
+      text: `${label} ${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)} f · ${detail}${limited ? " · limit" : ""}`,
+      x: e.clientX,
+      y: e.clientY,
+    });
+    // Show the frame at the edit in the program monitor while dragging.
+    const show =
+      g.kind === "slip" || g.kind === "slide" || g.side === "in"
+        ? after.start
+        : g.kind === "roll"
+          ? end(after)
+          : end(after) - 1;
+    setFrame(Math.max(0, show));
+  };
+  const endTrim = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = gesture.current;
+    if (!g || e.pointerId !== g.pointer) return;
+    gesture.current = null;
+    setTrimHud(null);
+    seek(g.frame0);
+  };
   // Ctrl/⌘+C copies the selected clip's attributes; Ctrl/⌘+Alt+V opens Paste attributes.
   // Ignored while typing in a field, so normal copy/paste of text still works.
-  const keyRef = useRef({ copy: () => {}, paste: () => {}, note: () => {} });
+  const keyRef = useRef({
+    copy: () => {},
+    paste: () => {},
+    note: () => {},
+    tool: (_: TrimTool) => {},
+    trimTo: (_: "q" | "w" | "e") => {},
+  });
   keyRef.current = {
     copy: () => clip && copyAttributes(clip),
     paste: () => copied && setPasting(true),
     note: newNote,
+    tool: setTool,
+    trimTo: (which) => {
+      if (busy) return;
+      if (!clip) {
+        toast.message("Select a clip first.");
+        return;
+      }
+      trimToPlayhead(clip, which);
+    },
   };
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t?.closest("input, textarea, select, [contenteditable='true']")) return;
+      // Typing in a field keeps its keys; sliders, checkboxes and buttons don't need letters.
+      const field = t?.closest("input, textarea, select, [contenteditable='true']");
+      if (
+        field &&
+        !(
+          field instanceof HTMLInputElement &&
+          ["range", "checkbox", "radio", "button", "color", "file"].includes(field.type)
+        )
+      )
+        return;
+      // Timeline tools (V, B, R, Y, U) and trims to the playhead (Q, W, E).
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        const pick = TRIM_TOOLS.find((x) => e.code === `Key${x.key}`);
+        if (pick) {
+          e.preventDefault();
+          keyRef.current.tool(pick.id);
+          return;
+        }
+        if (e.code === "KeyQ" || e.code === "KeyW" || e.code === "KeyE") {
+          e.preventDefault();
+          keyRef.current.trimTo(e.code === "KeyQ" ? "q" : e.code === "KeyW" ? "w" : "e");
+          return;
+        }
+      }
       // N pins a note at the playhead.
       if (e.code === "KeyN" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
@@ -1813,6 +1998,19 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               Notes
               {sequence.notes?.length ? ` (${sequence.notes.filter((n) => !n.done).length})` : ""}
             </button>
+            <div className="seq-tools" role="radiogroup" aria-label="Timeline tool">
+              {TRIM_TOOLS.map((x) => (
+                <button
+                  key={x.id}
+                  role="radio"
+                  aria-checked={tool === x.id}
+                  title={`${x.hint} (${x.key})`}
+                  onClick={() => setTool(x.id)}
+                >
+                  {x.label}
+                </button>
+              ))}
+            </div>
             <button
               disabled={!!busy || !clip}
               onClick={() => clip && commit((s) => splitItem(s, clip.id, frame))}
@@ -1830,6 +2028,27 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               onClick={() => clip && commit((s) => deleteItem(s, clip.id, true))}
             >
               Ripple delete (this track)
+            </button>
+            <button
+              disabled={!!busy || !clip}
+              title="Cut the selected clip from its start to the playhead and close the gap (Q)"
+              onClick={() => clip && trimToPlayhead(clip, "q")}
+            >
+              Trim start to playhead
+            </button>
+            <button
+              disabled={!!busy || !clip}
+              title="Cut the selected clip from the playhead to its end and close the gap (W)"
+              onClick={() => clip && trimToPlayhead(clip, "w")}
+            >
+              Trim end to playhead
+            </button>
+            <button
+              disabled={!!busy || !clip}
+              title="Move the selected clip's nearer edge to the playhead (E)"
+              onClick={() => clip && trimToPlayhead(clip, "e")}
+            >
+              Extend to playhead
             </button>
           </div>
           <label>
@@ -1972,17 +2191,29 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                         width: Math.max(5, (c.frames / sequence.fps) * zoom),
                       }}
                       disabled={!!busy}
-                      draggable={!busy && !t.locked}
+                      draggable={!busy && !t.locked && tool === "select"}
+                      data-tool={tool}
+                      onPointerDown={
+                        tool === "slip" || tool === "slide"
+                          ? (e) => startTrim(e, c, tool)
+                          : undefined
+                      }
+                      onPointerMove={moveTrim}
+                      onPointerUp={endTrim}
+                      onPointerCancel={endTrim}
                       onDragStart={(e) =>
-                        e.dataTransfer.setData(
-                          "application/x-reelcraft",
-                          JSON.stringify({
-                            item: c.id,
-                            offset:
-                              ((e.clientX - e.currentTarget.getBoundingClientRect().left) / zoom) *
-                              sequence.fps,
-                          }),
-                        )
+                        gesture.current
+                          ? e.preventDefault()
+                          : e.dataTransfer.setData(
+                              "application/x-reelcraft",
+                              JSON.stringify({
+                                item: c.id,
+                                offset:
+                                  ((e.clientX - e.currentTarget.getBoundingClientRect().left) /
+                                    zoom) *
+                                  sequence.fps,
+                              }),
+                            )
                       }
                       onClick={(e) => pick(c, e.shiftKey || e.metaKey || e.ctrlKey)}
                       aria-pressed={selection.includes(c.id)}
@@ -1990,6 +2221,23 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                     >
                       <span>{assetOf(sequence, c).name}</span>
                       <Waveform asset={assetOf(sequence, c)} item={c} fps={sequence.fps} />
+                      {!t.locked &&
+                        (tool === "select" || tool === "ripple" || tool === "roll") &&
+                        (["in", "out"] as const).map((side) => (
+                          <i
+                            key={side}
+                            className={`seq-trim-handle ${side} ${tool}`}
+                            aria-hidden="true"
+                            title={
+                              tool === "roll"
+                                ? "Drag to roll this edit point"
+                                : `Drag to ${tool === "ripple" ? "ripple-trim" : "trim"} the ${side === "in" ? "start" : "end"}`
+                            }
+                            onPointerDown={(e) =>
+                              startTrim(e, c, tool === "select" ? "trim" : tool, side)
+                            }
+                          />
+                        ))}
                       {cutPreview?.itemId === c.id &&
                         cutPreview.ranges.map(([a, b]) => (
                           <i
@@ -2030,6 +2278,15 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             </div>
           ))}
         </div>
+        {trimHud && (
+          <div
+            className="seq-trim-hud"
+            role="status"
+            style={{ left: trimHud.x + 14, top: trimHud.y - 36 }}
+          >
+            {trimHud.text}
+          </div>
+        )}
         <footer className="seq-footer">
           <span>Local editing · 3-minute sequence limit · {sequence.items.length}/200 clips</span>
           <span>

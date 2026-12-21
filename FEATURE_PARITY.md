@@ -313,6 +313,37 @@ Verified in Chromium on three colour-bar clips: clip 1 styled (50 % scale, 15° 
 
 Verified in Chromium with the real Fast model on a 31-second spoken clip on V1: it added 12 captions on V3 in 14 s ("Welcome to RealForge." / "Today we are turning one long" / …), each with one spoken time per word; at 5.0 s the monitor showed "Today we are" — the caption that starts at 4.37 s revealing its words as they're said. Undo removed all 12 in one step and Redo restored them; running it again (8 s with the model loaded) replaced them, leaving 12; and Apply this style to all captions turned every caption amber. Unit tests cover cue→clip conversion (frames, no overlaps, range clipping), replacing, the clip limit, locked/audio tracks, wrapping for portrait frames, spoken-reveal timing and save/load.
 
+## Trim tools in Sequence Studio
+
+The timeline toolbar has a tool picker. Each tool has a letter key that works anywhere except while typing in a text field. A readout next to the pointer shows the change in frames and the new in, out or edit point. While you drag, the program monitor shows the frame at the edit, then the playhead goes back where it was. The whole drag is one undo step.
+
+- **Select (V):** drag a clip to move it, as before, or drag either edge to trim it. Trimming opens or closes a gap and leaves the other clips alone. An edge stops at the next clip, at the end of the source media, at the start of the sequence and at the 3-minute limit.
+- **Ripple (B):** drag an edge, and every later clip on that track moves by the change, so no gap opens. Dragging the start edge keeps the clip where it starts and trims its head. Later clips can't be pushed past the 3-minute limit.
+- **Roll (R):** drag the edit point between two clips that touch (or share a transition). One clip gets longer and the other shorter by the same amount, so nothing else moves. Each side needs its media, and each clip keeps at least one frame. Where nothing touches, the edge simply trims.
+- **Slip (Y):** drag a clip to play an earlier or later part of its source in the same place, with the same length. It works within the media's length. Stills and titles have nothing to slip.
+- **Slide (U):** drag a clip along the track. The clip it touches on each side trims to make room: the one before gets longer or shorter, and the one after starts earlier or later in its media. On a side with no touching clip it fills or opens the gap.
+- **Q** (**Trim start to playhead**) removes the selected clip from its start to the playhead and closes the gap, and the playhead moves to follow the picture. **W** (**Trim end to playhead**) removes it from the playhead to its end. **E** (**Extend to playhead**) moves the clip's nearer edge to the playhead, and says why when there isn't enough media or another clip is in the way.
+
+Details:
+- Edges snap to the playhead, the start of the sequence and every clip's edges, within about 6 px. Hold **Alt** to drag freely.
+- Keyframes stay on the picture they animate. Trimming a head shifts them, so the animation plays at the same moments as before. Fades shrink to fit a shorter clip.
+- Transitions follow their clips. Rolling or rippling an edit with a transition keeps its length. Trimming one side changes the length to the new overlap, and the transition is removed once the clips no longer overlap. (Changing a clip's timing in the inspector still removes a transition that no longer fits exactly.)
+- Edits only change the clip's own track, and locked tracks show no trim handles and refuse Q/W/E.
+- Letter shortcuts now also work after dragging a slider such as the playhead (only text fields keep the keys), and that applies to **N** for notes too.
+
+Verified in Chromium with three 20 s test-pattern clips on V1 (a frame counter in the picture, 600 frames each at 30 fps):
+- **W and Q:** W at frame 300 cut A to 300 frames and pulled B and C back. Q on B at frame 360 trimmed its head by 60 frames (B now starts 2 s into its source) and moved the playhead to 300.
+- **Ripple:** dragging A's end 30 frames left shortened A to 270 and moved B and C 30 frames earlier. The readout said "Ripple −30 f · Out 00:08:29 · 270 frames", and one Undo restored everything.
+- **Roll:** dragging the A|B edit 15 frames right made A 315 frames and B 525 frames from 2.5 s, with C untouched.
+- **Slip:** dragging B 30 frames left made it play from 1.5 s in the same place, and the monitor showed that frame. Dragging right stopped with "limit", because B already ran to the end of its media.
+- **Slide:** sliding B 15 frames right lengthened A to 330 and started C 15 frames later in its source. Sliding back 7 frames reversed it in proportion.
+- **E:** with the playhead 60 frames before C's end, E cut C to 532 frames.
+- **Snapping:** a Select-tool drag of A's end to 3 px past the playhead snapped exactly to it and left a gap before B.
+- **Locked track:** after locking V1 the handles disappeared and Q said "V1 is locked."
+- **Layout:** the toolbar wraps cleanly at phone width.
+
+Unit tests cover trim, ripple, roll, slip and slide with their limits (neighbours, source media, sequence start and the 3-minute limit), stills and titles, keyframes and fades, transitions kept, resized or removed, locked tracks, other tracks left alone, Q, W and E, and the messages when E can't reach the playhead.
+
 ## Moving clips in the program monitor
 
 In Sequence Studio you can position clips on the program monitor itself:
