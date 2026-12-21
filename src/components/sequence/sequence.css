@@ -1753,3 +1753,93 @@
   content: " · I / O mark here";
   color: var(--sq-accent);
 }
+/* Timeline markers: a coloured flag on the ruler, and a band under the ruler for a range. */
+.sequence-studio .seq-ruler .seq-markerflag {
+  position: absolute;
+  top: 15px;
+  width: 10px;
+  height: 13px;
+  margin-left: -5px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px 2px 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%);
+  background: var(--marker);
+  cursor: pointer;
+  z-index: 1;
+}
+.sequence-studio .seq-ruler .seq-markerflag:hover,
+.sequence-studio .seq-ruler .seq-markerflag:focus-visible {
+  filter: brightness(1.25);
+  outline: none;
+}
+.sequence-studio .seq-ruler .seq-markerflag:focus-visible {
+  box-shadow: 0 0 0 2px var(--sq-text);
+  clip-path: none;
+}
+.seq-marker-span {
+  position: absolute;
+  bottom: 0;
+  height: 4px;
+  min-width: 2px;
+  background: color-mix(in oklab, var(--marker) 75%, transparent);
+  pointer-events: none;
+}
+.seq-markers-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--sq-line);
+  border-radius: 6px;
+}
+.seq-markers-list li {
+  display: grid;
+  gap: 5px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--sq-line);
+  border-left: 4px solid var(--marker);
+}
+.seq-markers-list li:last-child {
+  border-bottom: 0;
+}
+.seq-markers-list li.here {
+  background: color-mix(in oklab, var(--marker) 9%, transparent);
+}
+.seq-marker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.seq-marker-name {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.seq-marker-color {
+  width: auto;
+}
+.seq-markers-list textarea,
+.seq-markers-list .seq-marker-name {
+  font: inherit;
+  font-size: 12px;
+  color: var(--sq-text);
+  background: #222631;
+  border: 1px solid #353c4d;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.seq-markers-list textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+.seq-marker-tools .seq-subtle {
+  margin: 0 4px 0 0;
+  font-size: 11px;
+}
+.sequence-studio .seq-markers-list button {
+  padding: 3px 8px;
+  font-size: 11px;
+}

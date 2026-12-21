@@ -4,6 +4,7 @@
 // clip's sound, crossfades as dissolves, volume, opacity, mutes and locks; titles become
 // markers. Transitions follow Apple's documented pattern (a centred transitionitem, with the
 // neighbouring clipitems' end/start set to -1).
+import { markerEnd, sortMarkers } from "./markers";
 import {
   type Asset,
   type Item,
@@ -299,6 +300,15 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
       `Output gain of ${s.outputGain > 0 ? "+" : ""}${s.outputGain.toFixed(1)} dB — apply it to the mix there`,
     );
 
+  // Timeline markers keep their name, comment and range; the XML has no field for colour.
+  for (const m of sortMarkers(s.markers ?? [])) {
+    const comment = m.comment?.replace(/\r?\n/g, " / ") ?? "";
+    markers.push(
+      `<marker>${tag("name", m.name.slice(0, 80) || "Marker")}${tag("comment", comment)}${tag("in", m.frame)}${tag("out", m.duration ? markerEnd(m) : -1)}</marker>`,
+    );
+  }
+  if (s.markers?.length)
+    notes.push("Marker colours — the XML keeps marker names, comments and ranges only");
   // Notes become point markers (no out point), so review comments reach the editor too.
   for (const n of s.notes ?? []) {
     const first =

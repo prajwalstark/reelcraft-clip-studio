@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useEffect,
   useRef,
@@ -34,6 +35,7 @@ import {
   splitItem,
   changeFps,
   snapFrame,
+  MAX_SECONDS,
   videoTrack,
   trackHeard,
   trackOf,
@@ -77,6 +79,7 @@ import { setMaskEditTarget, useMaskEditTarget } from "@/lib/reelforge/grading/ma
 import { trackMask } from "@/lib/reelforge/grading/track-run";
 import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
 import { NotesPanel } from "./NotesPanel";
+import { MarkersPanel } from "./MarkersPanel";
 import { BrandKitPanel } from "./BrandKitPanel";
 import { LoudnessPanel } from "./LoudnessPanel";
 import { MixerPanel } from "./MixerPanel";
@@ -91,6 +94,15 @@ import {
 } from "@/lib/sequence/brand";
 import { DEFAULT_TITLE } from "@/lib/sequence/titles";
 import { addNote, notesAt, sortNotes, timecode } from "@/lib/sequence/notes";
+import {
+  type Marker,
+  addMarker,
+  adjacentMarker,
+  markerAt,
+  markerColor,
+  markerRange,
+  sortMarkers,
+} from "@/lib/sequence/markers";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
@@ -627,6 +639,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   const [brandOpen, setBrandOpen] = useState(false);
   const [loudOpen, setLoudOpen] = useState(false);
   const [mixerOpen, setMixerOpen] = useState(false);
+  const [markersOpen, setMarkersOpen] = useState(false);
   // Brand kits live in this browser; load them (and register their fonts) once.
   useEffect(() => void loadKits(), []);
   const kits = useBrandKits();
@@ -689,6 +702,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     });
     if (!ok) return;
     setNotesOpen(true);
+    setMarkersOpen(false);
     setSmartcut(false);
     setAutocap(false);
     setBrandOpen(false);
@@ -698,12 +712,81 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   };
   const openNote = (noteId: string) => {
     setNotesOpen(true);
+    setMarkersOpen(false);
     setSmartcut(false);
     setAutocap(false);
     setBrandOpen(false);
     setLoudOpen(false);
     setMixerOpen(false);
     setFocusNote(noteId);
+  };
+  const [focusMarker, setFocusMarker] = useState<string | null>(null);
+  /** Show the markers panel (closing the others), optionally with the cursor in one's name. */
+  const openMarkers = (markerId: string | null) => {
+    setMarkersOpen(true);
+    setNotesOpen(false);
+    setSmartcut(false);
+    setAutocap(false);
+    setBrandOpen(false);
+    setLoudOpen(false);
+    setMixerOpen(false);
+    setFocusMarker(markerId);
+  };
+  /**
+   * Add a marker at the playhead, or edit the one already there. From the M key (`quiet`) focus
+   * stays put, so M can be tapped again (e.g. to the beat during playback); a button puts the
+   * cursor in the new marker's name.
+   */
+  const newMarker = (opts: { from?: number; duration?: number; quiet?: boolean } = {}) => {
+    const at = opts.from ?? frameRef.current;
+    const existing = opts.duration ? undefined : markerAt(seqRef.current.markers, at);
+    if (existing) {
+      openMarkers(existing.id);
+      return;
+    }
+    let added: Marker | undefined;
+    const ok = commit((s) => {
+      const r = addMarker(s.markers, at, MAX_SECONDS * s.fps, { duration: opts.duration });
+      added = r.marker;
+      return { ...s, markers: r.markers };
+    });
+    if (!ok || !added) return;
+    const m = added;
+    if (!opts.quiet) openMarkers(m.id);
+    else
+      toast.success(`${m.name} at ${timecode(m.frame, seqRef.current.fps)}.`, {
+        id: "marker-added",
+        action: { label: "Edit", onClick: () => openMarkers(m.id) },
+      });
+  };
+  /** A range marker over the timeline In to Out. */
+  const markerFromMarks = () => {
+    const s = seqRef.current;
+    if (s.markIn === undefined || s.markOut === undefined) {
+      toast.message("Mark an In and an Out on the timeline first.");
+      return;
+    }
+    newMarker({ from: s.markIn, duration: s.markOut - s.markIn + 1 });
+  };
+  /** Shift+M / Alt+M: jump to the next or previous marker. */
+  const jumpMarker = (dir: -1 | 1) => {
+    const m = adjacentMarker(seqRef.current.markers, frameRef.current, dir);
+    if (m) seek(m.frame);
+    else
+      toast.message(
+        seqRef.current.markers?.length
+          ? `No marker ${dir < 0 ? "before" : "after"} the playhead.`
+          : "No markers yet. Press M to add one.",
+      );
+  };
+  /** Set the timeline In/Out to a range marker, ready for Lift, Extract or a three-point edit. */
+  const markMarkerRange = (m: Marker) => {
+    const r = markerRange(m);
+    if (!r) return;
+    if (commit((s) => setSequenceMarks(s, r)))
+      toast.success(
+        `Timeline In and Out set to ${m.name || "the marker"} (${timecode(r.markIn, sequence.fps)}–${timecode(r.markOut, sequence.fps)}).`,
+      );
   };
   /** Smart cut's proposed cuts, drawn over the clip on the timeline while reviewing. */
   const [cutPreview, setCutPreview] = useState<{
@@ -865,6 +948,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         0,
         g.frame0,
         ...base.items.filter((x) => x.id !== c.id).flatMap((x) => [x.start, end(x)]),
+        ...(base.markers ?? []).flatMap((m) => [m.frame, m.frame + (m.duration ?? 0)]),
       ];
       const tolerance = Math.max(1, Math.round((6 / zoom) * fps));
       let best: number | null = null;
@@ -941,6 +1025,8 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     markClip: () => {},
     clearMarks: (_inSource: boolean) => {},
     edit: (_: "insert" | "overwrite" | "lift" | "extract") => {},
+    marker: () => {},
+    jumpMarker: (_: -1 | 1) => {},
   });
   keyRef.current = {
     copy: () => clip && copyAttributes(clip),
@@ -971,6 +1057,8 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       if (kind === "lift" || kind === "extract") liftOrExtract(kind === "extract");
       else threePoint(kind);
     },
+    marker: () => !busy && newMarker({ quiet: true }),
+    jumpMarker: (dir) => !busy && jumpMarker(dir),
   };
   useEffect(() => {
     if (!active) return;
@@ -1026,6 +1114,16 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       if (e.code === "KeyX" && e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         keyRef.current.clearMarks(!!t?.closest(".seq-source"));
+        return;
+      }
+      // M adds a marker at the playhead (or edits the one there); Shift+M / Alt+M jump to the
+      // next / previous marker.
+      if (e.code === "KeyM" && !e.ctrlKey && !e.metaKey) {
+        if (e.shiftKey && e.altKey) return;
+        e.preventDefault();
+        if (e.shiftKey) keyRef.current.jumpMarker(1);
+        else if (e.altKey) keyRef.current.jumpMarker(-1);
+        else keyRef.current.marker();
         return;
       }
       // N pins a note at the playhead.
@@ -2105,6 +2203,20 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             onClose={() => setNotesOpen(false)}
           />
         )}
+        {markersOpen && (
+          <MarkersPanel
+            sequence={sequence}
+            frame={frame}
+            focus={focusMarker}
+            onFocused={() => setFocusMarker(null)}
+            change={(markers, key) => commit((s) => ({ ...s, markers }), key)}
+            onSeek={seek}
+            onAdd={() => newMarker()}
+            onAddFromMarks={markerFromMarks}
+            onMarkRange={markMarkerRange}
+            onClose={() => setMarkersOpen(false)}
+          />
+        )}
         {smartcut && (
           <SmartCutPanel
             sequence={sequence}
@@ -2161,6 +2273,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setAutocap((v) => !v);
                 setSmartcut(false);
                 setNotesOpen(false);
+                setMarkersOpen(false);
                 setBrandOpen(false);
                 setLoudOpen(false);
                 setMixerOpen(false);
@@ -2176,6 +2289,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setSmartcut((v) => !v);
                 setAutocap(false);
                 setNotesOpen(false);
+                setMarkersOpen(false);
                 setBrandOpen(false);
                 setLoudOpen(false);
                 setMixerOpen(false);
@@ -2194,6 +2308,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setSmartcut(false);
                 setAutocap(false);
                 setNotesOpen(false);
+                setMarkersOpen(false);
               }}
             >
               Brand kit{projectKit ? ` · ${projectKit.name}` : ""}
@@ -2208,6 +2323,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setSmartcut(false);
                 setAutocap(false);
                 setNotesOpen(false);
+                setMarkersOpen(false);
                 setBrandOpen(false);
               }}
             >
@@ -2223,6 +2339,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 setSmartcut(false);
                 setAutocap(false);
                 setNotesOpen(false);
+                setMarkersOpen(false);
                 setBrandOpen(false);
               }}
             >
@@ -2240,6 +2357,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               aria-expanded={notesOpen}
               onClick={() => {
                 setNotesOpen((v) => !v);
+                setMarkersOpen(false);
                 setSmartcut(false);
                 setAutocap(false);
                 setBrandOpen(false);
@@ -2249,6 +2367,15 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
             >
               Notes
               {sequence.notes?.length ? ` (${sequence.notes.filter((n) => !n.done).length})` : ""}
+            </button>
+            <button
+              disabled={!!busy}
+              aria-pressed={markersOpen}
+              aria-expanded={markersOpen}
+              title="Named, coloured markers: M adds one, Shift+M / Alt+M jump between them"
+              onClick={() => (markersOpen ? setMarkersOpen(false) : openMarkers(null))}
+            >
+              Markers{sequence.markers?.length ? ` (${sequence.markers.length})` : ""}
             </button>
             <div className="seq-tools" role="radiogroup" aria-label="Timeline tool">
               {TRIM_TOOLS.map((x) => (
@@ -2391,6 +2518,38 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                   }}
                 />
               )}
+              {sortMarkers(sequence.markers ?? []).map((m) => {
+                const label = `${m.name || "Marker"} · ${markerColor(m.color).label} · ${timecode(m.frame, sequence.fps)}${m.duration ? `–${timecode(m.frame + m.duration - 1, sequence.fps)}` : ""}`;
+                return (
+                  <Fragment key={m.id}>
+                    {!!m.duration && (
+                      <i
+                        className="seq-marker-span"
+                        aria-hidden="true"
+                        style={{
+                          left: (m.frame / sequence.fps) * zoom,
+                          width: (m.duration / sequence.fps) * zoom,
+                          ["--marker" as string]: markerColor(m.color).hex,
+                        }}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="seq-markerflag"
+                      style={{
+                        left: (m.frame / sequence.fps) * zoom,
+                        ["--marker" as string]: markerColor(m.color).hex,
+                      }}
+                      title={`${label}${m.comment ? `\n${m.comment}` : ""}`}
+                      aria-label={`Marker ${label}`}
+                      onClick={() => {
+                        seek(m.frame);
+                        openMarkers(m.id);
+                      }}
+                    />
+                  </Fragment>
+                );
+              })}
               {sortNotes(sequence.notes ?? []).map((n) => (
                 <button
                   key={n.id}
