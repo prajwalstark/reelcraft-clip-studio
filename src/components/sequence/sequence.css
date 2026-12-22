@@ -1880,3 +1880,23 @@
 .seq-subfiles .seq-autocap-check {
   grid-column: auto;
 }
+/* Export EDL dialog */
+.seq-edl-tracks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 8px;
+}
+@media (max-width: 420px) {
+  .seq-edl-tracks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.seq-dialog.seq-edl label.seq-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  margin-top: 6px;
+}
+.seq-dialog.seq-edl label.seq-field select {
+  width: 100%;
+}

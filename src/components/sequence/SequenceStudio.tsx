@@ -112,6 +112,7 @@ import {
   shuttleLabel,
 } from "@/lib/sequence/shuttle";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
+import { EdlDialog } from "./EdlDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
 import {
@@ -772,6 +773,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   const [brandOpen, setBrandOpen] = useState(false);
   const [loudOpen, setLoudOpen] = useState(false);
   const [mixerOpen, setMixerOpen] = useState(false);
+  const [edlOpen, setEdlOpen] = useState(false);
   const [markersOpen, setMarkersOpen] = useState(false);
   // Brand kits live in this browser; load them (and register their fonts) once.
   useEffect(() => void loadKits(), []);
@@ -1696,6 +1698,13 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           >
             Export XML (Premiere/Resolve)
           </button>
+          <button
+            disabled={!!busy || !sequence.items.some((c) => !c.title)}
+            title="CMX 3600 edit decision lists, one per track, for Premiere Pro, DaVinci Resolve, Avid and other editors"
+            onClick={() => setEdlOpen(true)}
+          >
+            Export EDL…
+          </button>
         </div>
       </header>
       <input
@@ -2420,6 +2429,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           )}
         </aside>
       </fieldset>
+      {edlOpen && <EdlDialog sequence={sequence} onClose={() => setEdlOpen(false)} />}
       {pasting && copied && (
         <PasteAttributesDialog
           sequence={sequence}
