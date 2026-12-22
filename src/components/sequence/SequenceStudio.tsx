@@ -119,6 +119,7 @@ import { SequenceColourMatch } from "./SequenceColourMatch";
 import { setMaskEditTarget, useMaskEditTarget } from "@/lib/reelforge/grading/mask-edit";
 import { trackMask } from "@/lib/reelforge/grading/track-run";
 import { sequenceToFcpXml } from "@/lib/sequence/fcpxml";
+import { sequenceToOtio } from "@/lib/sequence/otio";
 import { NotesPanel } from "./NotesPanel";
 import { MarkersPanel } from "./MarkersPanel";
 import { BrandKitPanel } from "./BrandKitPanel";
@@ -1837,6 +1838,24 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       className: "seq-toast-multiline",
     });
   };
+  const exportOtio = () => {
+    const r = sequenceToOtio(sequence);
+    download(
+      new Blob([r.json], { type: "application/json" }),
+      `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.otio`,
+    );
+    toast.success(
+      `Exported ${r.clips} clip${r.clips === 1 ? "" : "s"} on ${r.tracks} track${r.tracks === 1 ? "" : "s"} as OpenTimelineIO.`,
+      {
+        description: [
+          "Put the .otio next to your media files, then in DaVinci Resolve use File › Import › Timeline (or open it with OTIO tools), and relink the media when asked.",
+          ...(r.notes.length ? ["Not carried over:", ...r.notes.map((n) => `• ${n}`)] : []),
+        ].join("\n"),
+        duration: 12000,
+        className: "seq-toast-multiline",
+      },
+    );
+  };
   const noMedia = !sequence.items.some((c) => !c.title);
   const noSound = !sequence.items.some((c) => !c.title && assetOf(sequence, c).hasAudio);
   // The workspace's parts, arranged below as resizable panes (wide screens) or tabs (narrow).
@@ -3111,6 +3130,13 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 onSelect={exportXml}
               >
                 Export XML (Premiere/Resolve)
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={noMedia}
+                title="OpenTimelineIO (.otio) for DaVinci Resolve (File › Import › Timeline) and OTIO tools and plugins for Avid, Premiere Pro, Nuke Studio and pipelines"
+                onSelect={exportOtio}
+              >
+                Export OTIO (OpenTimelineIO)
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={noMedia}
