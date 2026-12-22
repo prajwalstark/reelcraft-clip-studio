@@ -56,9 +56,9 @@ describe("sequence workspace", () => {
     await waitFor(() => expect(screen.getAllByText("+ V1")).toHaveLength(2));
     fireEvent.click(screen.getAllByText("+ V1")[0]!);
     expect(container.querySelectorAll(".seq-clip")).toHaveLength(1);
-    fireEvent.click(screen.getByText("↶ Undo"));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(container.querySelectorAll(".seq-clip")).toHaveLength(0);
-    fireEvent.click(screen.getByText("↷ Redo"));
+    fireEvent.click(screen.getByRole("button", { name: "Redo" }));
     expect(container.querySelectorAll(".seq-clip")).toHaveLength(1);
     fireEvent.click(screen.getByLabelText("Lock V1"));
     expect(screen.getByLabelText("Unlock V1")).toHaveAttribute("aria-pressed", "true");

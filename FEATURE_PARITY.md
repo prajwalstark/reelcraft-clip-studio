@@ -168,9 +168,9 @@ Animations, verified in Chromium on "Hello big world" over colour bars: with a 1
 
 ## Brand kits
 
-A **brand kit** holds a channel's colours, font and logo, and Sequence Studio puts them into every title, caption and logo bug. Open **Brand kit** in the timeline toolbar:
+A **brand kit** holds a channel's colours, font and logo, and Sequence Studio puts them into every title, caption and logo bug. Open **Brand kit** in the panel rail:
 
-- **Kits:** **New kit…** makes one (name it after your channel); make as many as you have channels. Kits are kept in this browser, like the looks library; each project remembers which kit it uses (*Kit for this project*), and the toolbar button shows it.
+- **Kits:** **New kit…** makes one (name it after your channel); make as many as you have channels. Kits are kept in this browser, like the looks library; each project remembers which kit it uses (*Kit for this project*), and its rail button’s tooltip names it.
 - **In a kit:** colours for **Text**, **Boxes** (lower thirds, boxed captions), **Accent** (labels) and **Outline**; a **Font** — one of the built-in fonts, or **your own font file** (.woff2, .woff, .ttf or .otf, up to 5 MB) with the built-in one as fallback; and a **Logo** (PNG, JPEG, WebP, SVG or GIF) with its corner, size and opacity. A live preview shows the kit's title styles and logo.
 - **Using it:** with a kit chosen, **＋ Title**, the title **presets** (Lower third in the box colour, Label in the accent) and **Auto-captions** use its font and colours. In the title panel the font list offers the kit's own font. **Apply to all titles & captions** restyles every existing title (on unlocked tracks), keeping each one's size, position and animation. **Add logo to video** puts the logo on the highest free video track for the whole sequence, in its corner at its size and opacity — an ordinary clip you can move, resize or trim.
 - A project opened in a browser without its kit keeps its titles' colours; titles that used the kit's own font fall back to the built-in font until the kit is recreated.
@@ -183,7 +183,7 @@ Pin review notes to moments of a Sequence Studio timeline — "cut the pause her
 
 - **Pin a note:** press **N** (outside text fields) or **＋ Note** in the timeline toolbar. The note is pinned at the playhead and the Notes panel opens with the cursor in it.
 - **See them:** each note is a pin on the timeline ruler (yellow open, grey done; click to jump there and edit it). For two seconds after a note's moment, the program monitor shows it; click it to edit.
-- **Work through them:** the **Notes** panel (the toolbar button shows how many are open) lists them in time order. Click a time to jump, edit the text, tick **Done**, **Move here** (to the playhead), delete, or use **Prev/Next** to step between them; *Show done* hides finished ones.
+- **Work through them:** the **Notes** panel (its rail button shows how many are open) lists them in time order. Click a time to jump, edit the text, tick **Done**, **Move here** (to the playhead), delete, or use **Prev/Next** to step between them; *Show done* hides finished ones.
 - **Take them away:** **Copy** or **Download .txt** gives a plain review list with timecodes (`mm:ss:ff`), and **Export XML** puts them in the Premiere/Resolve file as markers (done ones marked ✓).
 - Notes are saved with the project (autosave and `.reelseq.json`), every change can be undone (typing in a note is one step), a frame-rate change re-times them and Smart cut moves them with the edit (a note inside a cut lands where the cut was). Up to 200 notes, 1,000 characters each.
 
@@ -309,7 +309,7 @@ Unit tests cover timecode at 24 and 30 fps, exact event lines, dissolves, flatte
 
 ## Smart cut
 
-**Smart cut** (Sequence Studio timeline toolbar) cleans up a talking clip the way an editor's first pass would: select a clip with speech and choose **Find cuts**. It transcribes that clip's own audio on this device (the same Whisper models as auto-captions) and measures its loudness, then proposes cuts for:
+**Smart cut** (Sequence Studio panel rail) cleans up a talking clip the way an editor's first pass would: select a clip with speech and choose **Find cuts**. It transcribes that clip's own audio on this device (the same Whisper models as auto-captions) and measures its loudness, then proposes cuts for:
 
 - **Pauses** — dead air before the first word, between sentences and after the last word, longer than *Cut pauses longer than* (default 0.6 s). *Keep around speech* (default 0.15 s) leaves breathing room so words aren't clipped. A pause is only cut if it is actually quiet — a laugh, music or a sound effect between words stays.
 - **Filler words** — um, uh, erm, hmm… (only when the model writes them down; Whisper often leaves them out).
@@ -336,7 +336,7 @@ Verified in Chromium on three colour-bar clips: clip 1 styled (50 % scale, 15° 
 
 ## Auto-captions in Sequence Studio
 
-**Auto-captions** in the timeline toolbar transcribes the sequence on this device (the same Whisper models as the Shorts editor, downloaded once, then offline) and adds each caption as a **title clip**:
+**Auto-captions** in the panel rail transcribes the sequence on this device (the same Whisper models as the Shorts editor, downloaded once, then offline) and adds each caption as a **title clip**:
 
 - **What it hears:** the sequence's own audio mix, so muted tracks are skipped and volumes, volume keyframes, fades and crossfades are respected; times are timeline times. Every clip with sound in the range must be linked.
 - **Choices:** range (whole sequence or under the selected clip), track (V3/V2/V1), model (Fast/Accurate), language, caption length (Punchy, Standard, Sentences), look (Subtitle, Boxed, Bold centre) and reveal — **Word by word, as spoken** (each word appears when it's said, from Whisper's word timings) or **Whole caption** (a quick fade).
@@ -624,7 +624,7 @@ Unit tests cover each filter's response against the cookbook formulas, real samp
 
 ## Track mixer in Sequence Studio
 
-**Mixer** in the timeline toolbar opens a channel strip for each track's sound — V1–V3 (the sound of video clips on those tracks) and A1–A3 — and one for the output:
+**Mixer** in the panel rail opens a channel strip for each track's sound — V1–V3 (the sound of video clips on those tracks) and A1–A3 — and one for the output:
 
 - **Fader:** −∞ (the bottom, −60 dB) to +12 dB in 0.5 dB steps. Double-click returns it to 0 dB. It scales everything on the track, on top of each clip's volume, keyframes, fades and effects.
 - **Balance:** L 100 to R 100, double-click to centre. It uses a constant-power pan law that is unity at the centre: turning towards one side keeps that side at full level and lowers the other (−3 dB at the halfway point, silent at the end), so a centred track sounds the same as before.
@@ -648,7 +648,7 @@ Unit tests cover the pan law (centre unity, each side, halfway), faders in dB wi
 
 ## WAV export in Sequence Studio
 
-**Export WAV ↓** in Sequence Studio's header saves the sequence's sound on its own as a 48 kHz stereo WAV file. It is the same mix as the preview, Loudness and video exports: clip volumes, keyframes, fades, crossfades, audio effects, the track mixer and the output gain. Pick the format in the menu next to it (24-bit by default):
+**More exports → Export WAV ↓** in Sequence Studio's top bar saves the sequence's sound on its own as a 48 kHz stereo WAV file. It is the same mix as the preview, Loudness and video exports: clip volumes, keyframes, fades, crossfades, audio effects, the track mixer and the output gain. Pick the format in the menu next to it (24-bit by default):
 
 - **WAV 16-bit:** CD quality and plays everywhere. It's dithered with triangular (TPDF) noise of ±1 LSB, so quiet fades don't turn into distortion, but exact digital silence stays silent.
 - **WAV 24-bit:** for masters and for further editing. Samples are rounded to 24 bits, with no audible quantization.
@@ -670,7 +670,7 @@ Unit tests cover the RIFF/WAVE header fields for PCM and float (with its `fact` 
 
 ## Loudness in Sequence Studio
 
-**Loudness** in the timeline toolbar measures the sequence's mix (every clip that's heard, with its volume, keyframes, fades, crossfades and effects, and the mixer's track faders and balance) to ITU-R BS.1770-4 and EBU R128:
+**Loudness** in the panel rail measures the sequence's mix (every clip that's heard, with its volume, keyframes, fades, crossfades and effects, and the mixer's track faders and balance) to ITU-R BS.1770-4 and EBU R128:
 
 - **Measure mix** shows **integrated** loudness (gated: silence and passages more than 10 LU below the rest don't count), **true peak** (oversampled 4×, so peaks between samples count), **loudness range** (EBU Tech 3342), and the loudest **short-term** (3 s) and **momentary** (400 ms) values.
 - The **graph** plots short-term and momentary loudness across the sequence with the target as a dashed line. Click it to move the playhead, or use **Jump to loudest moment**.
@@ -694,6 +694,19 @@ Verified on a 30 s stereo test mix with loud, silent, quiet and rising passages 
 - **Editing and reload:** typing −3 set the gain and shifted the readings by the same amount. Changing a clip's volume marked the measurement out of date and disabled Normalize until Undo. The gain survived a reload.
 
 Unit tests check the K-weighting against the BS.1770 coefficients, a 1 kHz tone at −23 dBFS reading −23.0 LUFS, other sample rates and mono, both gates, loudness range, true peak within 0.1 dB from 100 Hz to 20 kHz at any phase, normalizing (target, ceiling and range limits), and saving, staleness and the XML note.
+
+## Sequence Studio layout
+
+Sequence Studio is laid out like a desktop editor and fits the window, so nothing scrolls the page:
+
+- **Top bar:** **File** (New sequence, Open project…, Save project, Import media…), the project name, the export resolution, **Export sequence ↗**, and **More exports** — the WAV format and **Export WAV ↓**, **Export XML (Premiere/Resolve)** and **Export EDL…**.
+- **Panes:** media bin above the Source monitor on the left, the program monitor in the middle, the inspector on the right, and the timeline across the bottom. Every border between panes can be dragged — or focused and moved with the arrow keys — and the sizes are remembered in this browser. Each pane scrolls on its own.
+- **Panel rail:** the strip at the right edge opens Auto-captions, Smart cut, Brand kit, Mixer, Loudness, Notes and Markers in the inspector's place; badges show open notes, markers, solo and output gain. Click the same button again, **Inspector**, or a panel's ✕ to go back to the inspector. N and M still open Notes and Markers from the keyboard.
+- **Timeline toolbar:** one row — Undo and Redo, the trim tools, Split, Delete, Ripple delete, trim to playhead, the three-point marks, ＋ Title and ＋ Note — with zoom at the end. Icon buttons have names for screen readers and tooltips; if the window is narrow the row scrolls sideways instead of wrapping.
+- **Phones and narrow windows (under 900 px):** the program monitor stays on top, with tabs under it for Timeline, Media, Source, Inspector and each panel. Choosing a file in Media switches to the Source tab, and closing a panel goes back to the timeline.
+- **Keyboard:** shortcuts work as before, except while a menu or dialog is open, which keeps its own keys.
+
+Verified in Chromium at 1024×768, 1280×720, 1440×900 and 1920×1080: no page scroll or sideways overflow, the timeline toolbar on one row, the program monitor scaling with its pane; dragging a splitter with the keyboard resized the timeline and the layout was saved. The File and More exports menus opened, J/K/L did nothing while a menu was open, **Export EDL…** opened its dialog with focus inside it and Escape closed it; rail panels opened in the inspector's place and closed again; M, N, J/K/L and Home/End worked. On an iPhone-sized screen the tabs switched views, a media tap opened Source, a closed panel returned to the timeline, and nothing scrolled sideways. No page errors.
 
 ## Browser limitations and deferred features
 

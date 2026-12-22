@@ -1,6 +1,7 @@
 import {
   Fragment,
   memo,
+  type ReactNode,
   useEffect,
   useRef,
   useState,
@@ -8,6 +9,46 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { toast } from "sonner";
+import {
+  Captions,
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  ChevronDown,
+  Clapperboard,
+  Film,
+  Flag,
+  FolderOpen,
+  Gauge,
+  Info,
+  MoveHorizontal,
+  Palette,
+  Redo2,
+  Scissors,
+  SlidersHorizontal,
+  SlidersVertical,
+  StickyNote,
+  Trash2,
+  Undo2,
+  WandSparkles,
+  ZoomIn,
+} from "lucide-react";
+import {
+  Group,
+  Panel,
+  Separator,
+  useDefaultLayout,
+  type LayoutStorage,
+} from "react-resizable-panels";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { GradeControls } from "@/components/reelforge/ColorGradePanel";
 import { LookControls } from "@/components/reelforge/LooksPanel";
 import { ScopesPanel } from "@/components/reelforge/ScopesPanel";
@@ -640,6 +681,45 @@ const Waveform = memo(function Waveform({
     </svg>
   );
 });
+/** The side panels that open in the dock. */
+type PanelId = "autocap" | "smartcut" | "brand" | "mixer" | "loudness" | "notes" | "markers";
+/** What the workspace shows: on narrow screens, one of these at a time below the monitor. */
+type View = "timeline" | "media" | "source" | "inspector" | "panel";
+
+/** Narrow screens get tabs instead of side-by-side panes. */
+const NARROW = "(max-width: 899px)";
+function useMatches(query: string) {
+  const [matches, setMatches] = useState(
+    () => typeof window !== "undefined" && !!window.matchMedia?.(query).matches,
+  );
+  useEffect(() => {
+    const m = window.matchMedia?.(query);
+    if (!m) return;
+    const update = () => setMatches(m.matches);
+    update();
+    m.addEventListener?.("change", update);
+    return () => m.removeEventListener?.("change", update);
+  }, [query]);
+  return matches;
+}
+/** Pane sizes are remembered in this browser (ignored if storage is unavailable). */
+const layoutStorage: LayoutStorage = {
+  getItem: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
+
 export default function SequenceStudio({ active = true }: { active?: boolean }) {
   const [sequence, setSequence] = useState<Sequence>(fresh),
     [files, setFiles] = useState<Files>(new Map()),
@@ -767,14 +847,35 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
     if (clip) commit((s) => patchItem(s, clip.id, p));
   };
   const titleText = useRef<HTMLTextAreaElement>(null);
-  const [autocap, setAutocap] = useState(false);
-  const [smartcut, setSmartcut] = useState(false);
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [brandOpen, setBrandOpen] = useState(false);
-  const [loudOpen, setLoudOpen] = useState(false);
-  const [mixerOpen, setMixerOpen] = useState(false);
+  // One side panel at a time (shown in the dock beside the inspector).
+  const [panel, setPanel] = useState<PanelId | null>(null);
+  const autocap = panel === "autocap",
+    smartcut = panel === "smartcut",
+    notesOpen = panel === "notes",
+    brandOpen = panel === "brand",
+    loudOpen = panel === "loudness",
+    mixerOpen = panel === "mixer",
+    markersOpen = panel === "markers";
+  /** Open a panel, or close it if it's the one open. */
+  const togglePanel = (id: PanelId) => setPanel((p) => (p === id ? null : id));
   const [edlOpen, setEdlOpen] = useState(false);
-  const [markersOpen, setMarkersOpen] = useState(false);
+  const dialogFromMenu = useRef(false);
+  // Layout: resizable panes on wide screens, tabs on narrow ones.
+  const compact = useMatches(NARROW);
+  const [view, setView] = useState<View>("timeline");
+  // An opened panel comes to the front; closing it goes back to the inspector (or timeline).
+  useEffect(() => {
+    if (panel) setView("panel");
+    else setView((v) => (v === "panel" ? (compact ? "timeline" : "inspector") : v));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel]);
+  const dockShowsPanel = !!panel && view === "panel";
+  const mainLayout = useDefaultLayout({ id: "reelcraft.seq-layout.main", storage: layoutStorage });
+  const upperLayout = useDefaultLayout({
+    id: "reelcraft.seq-layout.upper",
+    storage: layoutStorage,
+  });
+  const leftLayout = useDefaultLayout({ id: "reelcraft.seq-layout.left", storage: layoutStorage });
   // Brand kits live in this browser; load them (and register their fonts) once.
   useEffect(() => void loadKits(), []);
   const kits = useBrandKits();
@@ -836,35 +937,17 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       return { ...s, notes: r.notes };
     });
     if (!ok) return;
-    setNotesOpen(true);
-    setMarkersOpen(false);
-    setSmartcut(false);
-    setAutocap(false);
-    setBrandOpen(false);
-    setLoudOpen(false);
-    setMixerOpen(false);
+    setPanel("notes");
     setFocusNote(added);
   };
   const openNote = (noteId: string) => {
-    setNotesOpen(true);
-    setMarkersOpen(false);
-    setSmartcut(false);
-    setAutocap(false);
-    setBrandOpen(false);
-    setLoudOpen(false);
-    setMixerOpen(false);
+    setPanel("notes");
     setFocusNote(noteId);
   };
   const [focusMarker, setFocusMarker] = useState<string | null>(null);
   /** Show the markers panel (closing the others), optionally with the cursor in one's name. */
   const openMarkers = (markerId: string | null) => {
-    setMarkersOpen(true);
-    setNotesOpen(false);
-    setSmartcut(false);
-    setAutocap(false);
-    setBrandOpen(false);
-    setLoudOpen(false);
-    setMixerOpen(false);
+    setPanel("markers");
     setFocusMarker(markerId);
   };
   /**
@@ -1258,6 +1341,8 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         )
       )
         return;
+      // Menus and dialogs keep their keys (arrows, letters for type-ahead, Escape).
+      if (t?.closest("[role='menu'], [role='dialog']")) return;
       const inSource = !!t?.closest(".seq-source");
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
       // J / K / L shuttle. Holding K, a tap of J or L steps one frame and holding it plays at
@@ -1543,48 +1628,1415 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   };
   const timelineSeconds = Math.max(30, Math.ceil(totalFrames(sequence) / sequence.fps) + 5),
     width = timelineSeconds * zoom;
-  return (
-    <div className="sequence-studio">
-      <header className="seq-header">
-        <div>
-          <span className="seq-eyebrow">REELCRAFT / EDIT</span>
-          <h1>
-            Sequence Studio <span>BETA</span>
-          </h1>
-        </div>
-        <div className="seq-actions">
-          <button
-            disabled={!!busy}
-            onClick={() => {
-              if (sequence.items.length || sequence.assets.length) {
-                if (!window.confirm("Start a new sequence? Save project first to keep this edit."))
-                  return;
-              }
-              setSequence(fresh());
-              setFiles(new Map());
-              setUndo([]);
-              setRedo([]);
-              setSelected("");
-              setSource("");
-              setStorageError("");
-            }}
-          >
-            New
+  // The inspector and side panels (a rail beside the dock), plus on narrow screens the
+  // timeline, media and source: one list for both layouts.
+  const showPanel = (id: PanelId) => {
+    if (panel === id && view === "panel") setPanel(null);
+    else {
+      setPanel(id);
+      setView("panel");
+    }
+  };
+  const undone = sequence.notes?.filter((n) => !n.done).length ?? 0;
+  const solo = sequence.tracks.some((t) => t.solo);
+  const gain = sequence.outputGain
+    ? `${sequence.outputGain > 0 ? "+" : ""}${sequence.outputGain.toFixed(1)} dB`
+    : "";
+  const icon = { "aria-hidden": true, size: 16 } as const;
+  const views: {
+    id: View | PanelId;
+    name: string;
+    label: string;
+    title: string;
+    icon: ReactNode;
+    badge?: string | undefined;
+    panel: boolean;
+    active: boolean;
+    onClick: () => void;
+  }[] = [
+    ...(compact
+      ? ([
+          ["timeline", "Timeline", "The timeline and its tools", <Film key="i" {...icon} />],
+          [
+            "media",
+            "Media",
+            "Media bin: import files and add them to the timeline",
+            <FolderOpen key="i" {...icon} />,
+          ],
+          [
+            "source",
+            "Source",
+            "Source monitor: mark In and Out, then insert or overwrite",
+            <Clapperboard key="i" {...icon} />,
+          ],
+        ] as const)
+      : []
+    ).map(([id, name, title, i]) => ({
+      id,
+      name,
+      label: name,
+      title,
+      icon: i,
+      badge: id === "media" && sequence.assets.length ? String(sequence.assets.length) : undefined,
+      panel: false,
+      active: view === id,
+      onClick: () => setView(id),
+    })),
+    {
+      id: "inspector",
+      name: "Inspector",
+      label: "Inspector",
+      title: "Settings of the selected clip, or of the project",
+      icon: <SlidersHorizontal {...icon} />,
+      panel: false,
+      active: compact ? view === "inspector" : !dockShowsPanel,
+      onClick: () => setView("inspector"),
+    },
+    ...(
+      [
+        [
+          "autocap",
+          "Auto-captions",
+          "Captions",
+          "Transcribe captions on this device, or import / download .srt and .vtt subtitle files",
+          <Captions key="i" {...icon} />,
+          undefined,
+        ],
+        [
+          "smartcut",
+          "Smart cut",
+          "Smart cut",
+          "Cut pauses, filler words, stutters and retakes from a talking clip",
+          <WandSparkles key="i" {...icon} />,
+          undefined,
+        ],
+        [
+          "brand",
+          projectKit ? `Brand kit · ${projectKit.name}` : "Brand kit",
+          "Brand",
+          "Brand kit: colours, font and logo for titles and captions",
+          <Palette key="i" {...icon} />,
+          undefined,
+        ],
+        [
+          "mixer",
+          `Mixer${solo ? " · Solo" : ""}`,
+          "Mixer",
+          "Track faders, pan, mute and solo",
+          <SlidersVertical key="i" {...icon} />,
+          solo ? "S" : undefined,
+        ],
+        [
+          "loudness",
+          `Loudness${gain ? ` · ${gain}` : ""}`,
+          "Loudness",
+          "Measure loudness (LUFS) and normalise the mix",
+          <Gauge key="i" {...icon} />,
+          gain || undefined,
+        ],
+        [
+          "notes",
+          `Notes${sequence.notes?.length ? ` (${undone})` : ""}`,
+          "Notes",
+          "Review notes pinned to the timeline (N adds one)",
+          <StickyNote key="i" {...icon} />,
+          undone ? String(undone) : undefined,
+        ],
+        [
+          "markers",
+          `Markers${sequence.markers?.length ? ` (${sequence.markers.length})` : ""}`,
+          "Markers",
+          "Named, coloured markers: M adds one, Shift+M / Alt+M jump between them",
+          <Flag key="i" {...icon} />,
+          sequence.markers?.length ? String(sequence.markers.length) : undefined,
+        ],
+      ] as const
+    ).map(([id, name, label, title, i, badge]) => ({
+      id,
+      name,
+      label,
+      title,
+      icon: i,
+      badge,
+      panel: true,
+      active: panel === id && view === "panel",
+      onClick: () => showPanel(id),
+    })),
+  ];
+  // Project and export commands (the top bar's menus and buttons).
+  const newProject = () => {
+    if (sequence.items.length || sequence.assets.length) {
+      if (!window.confirm("Start a new sequence? Save project first to keep this edit.")) return;
+    }
+    setSequence(fresh());
+    setFiles(new Map());
+    setUndo([]);
+    setRedo([]);
+    setSelected("");
+    setSource("");
+    setStorageError("");
+  };
+  const saveProject = () =>
+    download(
+      new Blob([JSON.stringify(sequence, null, 2)], { type: "application/json" }),
+      `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.reelseq.json`,
+    );
+  const exportVideo = () =>
+    void run("Preparing export…", async (signal) => {
+      const result = await exportSequence(
+        structuredClone(sequence),
+        new Map(files),
+        resolution,
+        signal,
+        setBusy,
+      );
+      signal.throwIfAborted();
+      download(result.blob, `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.${result.extension}`);
+      toast.success(`Sequence exported at ${result.width}×${result.height}.`);
+    });
+  const exportWavFile = () =>
+    void run("Preparing WAV…", async (signal) => {
+      const bits = wavBits;
+      const result = await exportWav(
+        structuredClone(sequence),
+        new Map(files),
+        bits,
+        signal,
+        setBusy,
+      );
+      signal.throwIfAborted();
+      download(result.blob, `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.wav`);
+      const length = `${Math.floor(result.seconds / 60)}:${String(Math.round(result.seconds % 60)).padStart(2, "0")}`;
+      const what = `${bits === 32 ? "32-bit float" : `${bits}-bit`} WAV (48 kHz stereo, ${length})`;
+      const over = result.peak > 0 ? `+${result.peak.toFixed(1)} dBFS` : "";
+      if (over && bits !== 32)
+        toast.warning(`Exported a ${what}, but peaks reached ${over} and were clipped.`, {
+          description:
+            "Lower the output gain (Mixer or Loudness), or export 32-bit float to keep the peaks.",
+          duration: 10000,
+        });
+      else
+        toast.success(`Exported a ${what}.`, {
+          description: over
+            ? `Peaks reach ${over}; the float file keeps them, but turn the output gain down before delivery.`
+            : undefined,
+        });
+    });
+  const exportXml = () => {
+    const r = sequenceToFcpXml(sequence, resolution);
+    download(
+      new Blob([r.xml], { type: "application/xml" }),
+      `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.xml`,
+    );
+    toast.success(`Exported ${r.clips} clips for Premiere Pro / DaVinci Resolve.`, {
+      description: [
+        "Put the .xml next to your media files, import it, then relink the media when asked.",
+        ...(r.notes.length ? ["Not carried over:", ...r.notes.map((n) => `• ${n}`)] : []),
+      ].join("\n"),
+      duration: 12000,
+      className: "seq-toast-multiline",
+    });
+  };
+  const noMedia = !sequence.items.some((c) => !c.title);
+  const noSound = !sequence.items.some((c) => !c.title && assetOf(sequence, c).hasAudio);
+  // The workspace's parts, arranged below as resizable panes (wide screens) or tabs (narrow).
+  const binPane = (
+    <aside className="seq-bin">
+      <div className="seq-panel-heading">
+        <span>MEDIA BIN · {sequence.assets.length}</span>
+        <button onClick={() => importInput.current?.click()}>+ Import</button>
+      </div>
+      <p className="seq-subtle">
+        Drag media to a track, or use + V1 / + A1. Videos include their audio.
+      </p>
+      <label className="seq-subtle seq-keep">
+        <input
+          type="checkbox"
+          checked={keepMedia}
+          onChange={(e) => {
+            const on = e.target.checked;
+            setKeepMediaState(on);
+            setRememberMedia(on);
+            if (on) files.forEach((f, id) => void keepFile(id, f));
+            else void pruneMedia("", new Set());
+          }}
+        />
+        Keep media after refresh (stored only in this browser; applies to both editors)
+      </label>
+      <div className="seq-assets">
+        {!sequence.assets.length && (
+          <button className="seq-import-empty" onClick={() => importInput.current?.click()}>
+            ＋<strong>Bring your footage</strong>
+            <span>
+              Videos, music and images
+              <br />
+              Multiple files supported
+            </span>
           </button>
-          <button disabled={!!busy} onClick={() => openInput.current?.click()}>
-            Open project
-          </button>
-          <button
-            disabled={!!busy}
-            onClick={() =>
-              download(
-                new Blob([JSON.stringify(sequence, null, 2)], { type: "application/json" }),
-                `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.reelseq.json`,
-              )
+        )}
+        {sequence.assets.map((a) => (
+          <div
+            key={a.id}
+            className={`seq-asset ${source === a.id ? "is-selected" : ""}`}
+            draggable={!busy && files.has(a.id)}
+            onDragStart={(e) =>
+              e.dataTransfer.setData("application/x-reelcraft", JSON.stringify({ asset: a.id }))
             }
           >
-            Save project
+            <button
+              className="seq-asset-name"
+              onClick={() => {
+                setSource(a.id);
+                // On narrow screens the source monitor is its own tab.
+                if (compact) setView("source");
+              }}
+            >
+              <span>{a.kind === "video" ? "▣" : a.kind === "image" ? "▧" : "♫"}</span>
+              <strong>{a.name}</strong>
+            </button>
+            <small>
+              {a.kind === "image" ? "Image" : `${a.duration.toFixed(1)} s`} · {a.kind}
+            </small>
+            <div className="seq-actions">
+              <button
+                className="seq-remove"
+                aria-label={`Remove ${a.name} from the bin`}
+                title="Remove from bin"
+                onClick={() => {
+                  const uses = sequence.items.filter((c) => c.assetId === a.id).length;
+                  if (
+                    uses &&
+                    !window.confirm(
+                      `Remove "${a.name}" and its ${uses} clip${uses === 1 ? "" : "s"} from the timeline? You can undo this.`,
+                    )
+                  )
+                    return;
+                  commit((s) => removeAsset(s, a.id));
+                  if (source === a.id) setSource("");
+                  if (sequence.items.some((c) => c.id === selected && c.assetId === a.id))
+                    setSelected("");
+                  toast.success(`Removed ${a.name}`, {
+                    description: "Use Undo to bring it back.",
+                  });
+                }}
+              >
+                Remove
+              </button>
+              {!files.has(a.id) ? (
+                <button
+                  onClick={() => {
+                    relinkId.current = a.id;
+                    relinkInput.current?.click();
+                  }}
+                >
+                  Relink source
+                </button>
+              ) : (
+                <>
+                  {a.kind !== "audio" && (
+                    <button
+                      onClick={() =>
+                        commit((s) =>
+                          addItem(
+                            s,
+                            a.id,
+                            "V1",
+                            Math.max(0, ...s.items.filter((c) => c.track === "V1").map(end)),
+                          ),
+                        )
+                      }
+                    >
+                      + V1
+                    </button>
+                  )}
+                  {a.hasAudio && (
+                    <button
+                      onClick={() =>
+                        commit((s) =>
+                          addItem(
+                            s,
+                            a.id,
+                            "A1",
+                            Math.max(0, ...s.items.filter((c) => c.track === "A1").map(end)),
+                          ),
+                        )
+                      }
+                    >
+                      + A1
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+  const sourcePane = (
+    <div className="seq-source-pane">
+      <Source
+        active={active}
+        asset={sourceAsset}
+        file={sourceAsset ? files.get(sourceAsset.id) : undefined}
+        fps={sequence.fps}
+        timeRef={sourceTime}
+        shuttleRef={sourceShuttle}
+        targets={{
+          video: sequence.targets?.video ?? "V1",
+          audio: sequence.targets?.audio ?? "A1",
+        }}
+        disabled={!!busy}
+        onMark={(which) => (which === "clear" ? clearMarks(true) : markSource(which))}
+        onEdit={threePoint}
+        onTarget={(t) => commit((s) => setTarget(s, t))}
+      />
+    </div>
+  );
+  const monitorPane = (
+    <SequencePreview
+      sequence={sequence}
+      files={files}
+      frame={frame}
+      onFrame={setFrame}
+      disabled={!!busy || !active}
+      seekVersion={seekVersion}
+      transport={transport}
+      selected={selected}
+      onSelect={(c) => pick(c, false)}
+      banner={notesAt(sequence.notes, frame, sequence.fps * 2)}
+      onBanner={openNote}
+      onActivate={(c) => {
+        if (c.title) requestAnimationFrame(() => titleText.current?.select());
+      }}
+      onTransform={(id, at, values, gesture) =>
+        commit((s) => {
+          const c = s.items.find((x) => x.id === id);
+          return c ? patchItem(s, id, valuesPatch(c, at, values)) : s;
+        }, gesture)
+      }
+      maskEdit={
+        clip &&
+        maskEditing === clip.id &&
+        clip.colorGrade?.mask &&
+        !trackOf(sequence, clip.track).locked
+          ? {
+              id: clip.id,
+              onChange: (mask, gesture) =>
+                commit((s) => {
+                  const c = s.items.find((x) => x.id === clip.id);
+                  return c?.colorGrade
+                    ? patchItem(s, c.id, { colorGrade: { ...c.colorGrade, mask } })
+                    : s;
+                }, gesture),
+              onDone: () => setMaskEditTarget(null),
+            }
+          : undefined
+      }
+    />
+  );
+  const inspectorPane = (
+    <aside className="seq-inspector">
+      <div className="seq-panel-heading">INSPECTOR</div>
+      <label className="seq-field">
+        Project name
+        <input
+          value={sequence.name}
+          maxLength={80}
+          onChange={(e) => commit((s) => ({ ...s, name: e.target.value }))}
+        />
+      </label>
+      <div className="seq-field-pair">
+        <label className="seq-field">
+          Canvas
+          <select
+            value={sequence.aspect}
+            onChange={(e) =>
+              commit((s) => ({ ...s, aspect: e.target.value as Sequence["aspect"] }))
+            }
+          >
+            <option>16:9</option>
+            <option>9:16</option>
+            <option>1:1</option>
+          </select>
+        </label>
+        <label className="seq-field">
+          Frame rate
+          <select
+            value={sequence.fps}
+            onChange={(e) => commit((s) => changeFps(s, Number(e.target.value) as 24 | 30))}
+          >
+            <option value={24}>24 fps</option>
+            <option value={30}>30 fps</option>
+          </select>
+        </label>
+      </div>
+      <fieldset className="seq-enhancer">
+        <h2>Video Enhancer</h2>
+        <p className="seq-subtle">
+          Applies to the entire sequence. Preview and export use the same adjustments.
+        </p>
+        <button
+          aria-pressed={enhancement.enabled}
+          onClick={() => updateEnhancement({ enabled: !enhancement.enabled })}
+        >
+          {enhancement.enabled ? "Enhancement on · Compare original" : "Enable enhancement"}
+        </button>
+        <div className="seq-actions">
+          <button onClick={() => updateEnhancement(ENHANCE_PRESETS.balanced)}>Balanced</button>
+          <button onClick={() => updateEnhancement(ENHANCE_PRESETS.lowLight)}>Low light</button>
+          <button onClick={() => updateEnhancement(ENHANCE_PRESETS.vivid)}>Vivid</button>
+        </div>
+        <fieldset disabled={!enhancement.enabled}>
+          <Numeric
+            label="Exposure (stops)"
+            value={enhancement.exposure}
+            min={-2}
+            max={2}
+            step={0.1}
+            onChange={(v) => updateEnhancement({ exposure: v })}
+          />
+          <Numeric
+            label="Contrast (%)"
+            value={enhancement.contrast * 100}
+            min={50}
+            max={150}
+            onChange={(v) => updateEnhancement({ contrast: v / 100 })}
+          />
+          <Numeric
+            label="Saturation (%)"
+            value={enhancement.saturation * 100}
+            min={0}
+            max={200}
+            onChange={(v) => updateEnhancement({ saturation: v / 100 })}
+          />
+          <Numeric
+            label="Sharpen (%)"
+            value={enhancement.sharpen * 100}
+            min={0}
+            max={100}
+            onChange={(v) => updateEnhancement({ sharpen: v / 100 })}
+          />
+        </fieldset>
+        <button onClick={() => updateEnhancement(DEFAULT_ENHANCEMENT)}>Reset enhancement</button>
+        <p className="seq-subtle">
+          Export: {outputSize.width}×{outputSize.height} · {sequence.fps} fps. Lower-resolution
+          media is upscaled; enhancement cannot reconstruct missing detail. 4K uses more memory and
+          rendering time.
+        </p>
+      </fieldset>
+      {clip ? (
+        <fieldset disabled={sequence.tracks.find((t) => t.id === clip.track)?.locked}>
+          <h2>{assetOf(sequence, clip).name}</h2>
+          <div className="seq-actions seq-attr-actions">
+            <button type="button" onClick={() => copyAttributes(clip)}>
+              Copy attributes
+            </button>
+            <button type="button" disabled={!copied} onClick={() => setPasting(true)}>
+              Paste attributes…
+            </button>
+          </div>
+          {(copied || selection.length > 1) && (
+            <p className="seq-subtle">
+              {copied ? `Copied: ${copied.name}.` : ""}
+              {selection.length > 1 ? ` ${selection.length} clips selected.` : ""}
+            </p>
+          )}
+          <label className="seq-field">
+            Track
+            <select
+              value={clip.track}
+              onChange={(e) => patch({ track: e.target.value as TrackId })}
+            >
+              {sequence.tracks.map((t) => (
+                <option key={t.id}>{t.id}</option>
+              ))}
+            </select>
+          </label>
+          <div className="seq-field-pair">
+            <Numeric
+              label="Start (frames)"
+              value={clip.start}
+              onChange={(v) => patch({ start: v })}
+              min={0}
+            />
+            <Numeric
+              label="Length (frames)"
+              value={clip.frames}
+              onChange={(v) => patch({ frames: v })}
+              min={1}
+            />
+          </div>
+          {clip.title ? (
+            <TitleControls
+              title={clip.title}
+              textRef={titleText}
+              onApplyToCaptions={() => restyleCaptions(clip)}
+              brandFont={
+                projectKit?.fontFile
+                  ? { family: kitFamily(projectKit), label: projectKit.name }
+                  : undefined
+              }
+              onChange={(t, key) =>
+                commit((s) => {
+                  const c = s.items.find((x) => x.id === clip.id);
+                  return c?.title ? patchItem(s, c.id, { title: { ...c.title, ...t } }) : s;
+                }, `title-${key}-${clip.id}`)
+              }
+              onPreset={(p) =>
+                commit((s) => {
+                  const c = s.items.find((x) => x.id === clip.id);
+                  return c?.title
+                    ? patchItem(s, c.id, {
+                        title: {
+                          ...c.title,
+                          ...(projectKit ? brandPreset(p.title, projectKit) : p.title),
+                          text: c.title.text,
+                        },
+                        x: p.place.x,
+                        y: p.place.y,
+                      })
+                    : s;
+                })
+              }
+            />
+          ) : (
+            <Numeric
+              label="Source in (seconds)"
+              value={clip.sourceIn}
+              step={1 / sequence.fps}
+              min={0}
+              onChange={(v) => patch({ sourceIn: v })}
+            />
+          )}
+          <p className="seq-subtle seq-keyhint">
+            ◆ sets a keyframe at the playhead. Once a value has keyframes, editing it at the
+            playhead adds or updates one; ✕ stops animating it.
+          </p>
+          {!clip.title && (
+            <Keyed
+              label="Volume (%)"
+              prop="volume"
+              clip={clip}
+              frame={frame}
+              min={0}
+              max={100}
+              onPatch={patch}
+              onSeek={seek}
+            />
+          )}
+          {!clip.title && assetOf(sequence, clip).hasAudio && (
+            <AudioFxControls clip={clip} commit={commit} />
+          )}
+          {videoTrack(clip.track) && (
+            <>
+              <div className="seq-field-pair">
+                <Keyed
+                  label="Position X (%)"
+                  prop="x"
+                  clip={clip}
+                  frame={frame}
+                  min={0}
+                  max={100}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+                <Keyed
+                  label="Position Y (%)"
+                  prop="y"
+                  clip={clip}
+                  frame={frame}
+                  min={0}
+                  max={100}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+              </div>
+              <div className="seq-field-pair">
+                <Keyed
+                  label="Scale (%)"
+                  prop="scale"
+                  clip={clip}
+                  frame={frame}
+                  min={10}
+                  max={300}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+                <Keyed
+                  label="Opacity (%)"
+                  prop="opacity"
+                  clip={clip}
+                  frame={frame}
+                  min={0}
+                  max={100}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+              </div>
+              <Keyed
+                label="Rotation (°)"
+                prop="rotation"
+                clip={clip}
+                frame={frame}
+                unit={1}
+                min={-360}
+                max={360}
+                onPatch={patch}
+                onSeek={seek}
+              />
+              <div className="seq-field-pair">
+                <Keyed
+                  label="Crop left (%)"
+                  prop="cropLeft"
+                  clip={clip}
+                  frame={frame}
+                  min={0}
+                  max={90}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+                <Keyed
+                  label="Crop right (%)"
+                  prop="cropRight"
+                  clip={clip}
+                  frame={frame}
+                  min={0}
+                  max={90}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+              </div>
+              <div className="seq-field-pair">
+                <Keyed
+                  label="Crop top (%)"
+                  prop="cropTop"
+                  clip={clip}
+                  frame={frame}
+                  min={0}
+                  max={90}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+                <Keyed
+                  label="Crop bottom (%)"
+                  prop="cropBottom"
+                  clip={clip}
+                  frame={frame}
+                  min={0}
+                  max={90}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+              </div>
+              <p className="seq-subtle">
+                Or work on the picture: drag to move, corners to scale, the knob to rotate, and Crop
+                for edge handles.
+              </p>
+              <CompositingControls clip={clip} commit={commit} />
+              <div className="seq-effects" role="group" aria-label="Effects">
+                <span className="seq-transition-title">Effects</span>
+                <Keyed
+                  label="Blur (%)"
+                  prop="blur"
+                  clip={clip}
+                  frame={frame}
+                  min={0}
+                  max={100}
+                  onPatch={patch}
+                  onSeek={seek}
+                />
+                <div className="seq-field-pair">
+                  <Keyed
+                    label="Sharpen (%)"
+                    prop="sharpen"
+                    clip={clip}
+                    frame={frame}
+                    min={0}
+                    max={100}
+                    onPatch={patch}
+                    onSeek={seek}
+                  />
+                  <Keyed
+                    label="Vignette (%)"
+                    prop="vignette"
+                    clip={clip}
+                    frame={frame}
+                    min={0}
+                    max={100}
+                    onPatch={patch}
+                    onSeek={seek}
+                  />
+                </div>
+              </div>
+              {!clip.title && (
+                <>
+                  <label className="seq-field">
+                    Fit
+                    <select
+                      value={clip.fit}
+                      onChange={(e) => patch({ fit: e.target.value as Item["fit"] })}
+                    >
+                      <option value="contain">Contain</option>
+                      <option value="cover">Fill / crop</option>
+                    </select>
+                  </label>
+                  <details className="seq-colour" open>
+                    <summary>Colour</summary>
+                    <div className="seq-colour-body">
+                      <ScopesPanel note="Measures the program monitor (all tracks, after the Video Enhancer)." />
+                      <GradeControls
+                        maskTarget={clip.id}
+                        maskClock={{
+                          t:
+                            frame >= clip.start && frame < end(clip)
+                              ? clip.sourceIn + (frame - clip.start) / sequence.fps
+                              : null,
+                          // A key's source time → the timeline frame showing it.
+                          seek: (t) =>
+                            seek(clip.start + Math.round((t - clip.sourceIn) * sequence.fps)),
+                          range: [clip.sourceIn, clip.sourceIn + (clip.frames - 1) / sequence.fps],
+                          // Still images don't move; only video clips can be tracked.
+                          track:
+                            assetOf(sequence, clip).kind === "video"
+                              ? ({ dir, ...req }) => {
+                                  const file = files.get(clip.assetId);
+                                  if (!file)
+                                    return Promise.reject(
+                                      new Error("Relink this clip's media to track."),
+                                    );
+                                  return trackMask({
+                                    ...req,
+                                    file,
+                                    to:
+                                      dir > 0
+                                        ? clip.sourceIn + (clip.frames - 1) / sequence.fps
+                                        : clip.sourceIn,
+                                    rate: sequence.fps,
+                                  });
+                                }
+                              : undefined,
+                        }}
+                        value={clip.colorGrade}
+                        onChange={(colorGrade) =>
+                          commit((s) => patchItem(s, clip.id, { colorGrade }), `cgrade-${clip.id}`)
+                        }
+                        onApplyAll={() => {
+                          commit((s) => ({
+                            ...s,
+                            items: s.items.map((i) =>
+                              videoTrack(i.track) && !trackOf(s, i.track)?.locked
+                                ? { ...i, colorGrade: clip.colorGrade }
+                                : i,
+                            ),
+                          }));
+                          toast.success("Applied this grade to every unlocked video clip.");
+                        }}
+                      />
+                      <SequenceColourMatch
+                        sequence={sequence}
+                        files={files}
+                        clip={clip}
+                        apply={(edit) => commit(edit)}
+                      />
+                      <LookControls
+                        value={clip.grade}
+                        onChange={(grade) =>
+                          commit((s) => patchItem(s, clip.id, { grade }), `look-${clip.id}`)
+                        }
+                        onApplyAll={(grade) => {
+                          commit((s) => ({
+                            ...s,
+                            items: s.items.map((i) =>
+                              videoTrack(i.track) && !trackOf(s, i.track)?.locked
+                                ? { ...i, grade: { ...grade } }
+                                : i,
+                            ),
+                          }));
+                          toast.success("Applied this look to every unlocked video clip.");
+                        }}
+                        onLookDeleted={(id) =>
+                          commit((s) => ({
+                            ...s,
+                            items: s.items.map((i) =>
+                              i.grade?.lookId === id ? { ...i, grade: undefined } : i,
+                            ),
+                          }))
+                        }
+                      />
+                    </div>
+                  </details>
+                </>
+              )}
+            </>
+          )}
+          <div className="seq-field-pair">
+            <Numeric
+              label="Fade in (frames)"
+              value={clip.fadeIn}
+              min={0}
+              onChange={(v) => patch({ fadeIn: v })}
+            />
+            <Numeric
+              label="Fade out (frames)"
+              value={clip.fadeOut}
+              min={0}
+              onChange={(v) => patch({ fadeOut: v })}
+            />
+          </div>
+          <TransitionControls sequence={sequence} clip={clip} commit={commit} />
+          <p className="seq-subtle">Fades affect picture and audio. V3 overlays V2 and V1.</p>
+        </fieldset>
+      ) : (
+        <div className="seq-inspector-empty">
+          Select a timeline clip to trim, position, animate, mix and add fades.
+        </div>
+      )}
+    </aside>
+  );
+  const panelPane = panel && (
+    <>
+      {brandOpen && (
+        <BrandKitPanel
+          sequence={sequence}
+          setProjectKit={(brandKitId) => commit((s) => ({ ...s, brandKitId }))}
+          onApplyAll={applyKit}
+          onAddLogo={addLogo}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {mixerOpen && (
+        <MixerPanel
+          sequence={sequence}
+          frame={frame}
+          commit={commit}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {loudOpen && (
+        <LoudnessPanel
+          sequence={sequence}
+          files={files}
+          frame={frame}
+          setGain={(gain, key) => commit((s) => ({ ...s, outputGain: gain || undefined }), key)}
+          onSeek={seek}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {notesOpen && (
+        <NotesPanel
+          sequence={sequence}
+          frame={frame}
+          focus={focusNote}
+          onFocused={() => setFocusNote(null)}
+          change={(notes, key) => commit((s) => ({ ...s, notes }), key)}
+          onSeek={seek}
+          onAdd={newNote}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {markersOpen && (
+        <MarkersPanel
+          sequence={sequence}
+          frame={frame}
+          focus={focusMarker}
+          onFocused={() => setFocusMarker(null)}
+          change={(markers, key) => commit((s) => ({ ...s, markers }), key)}
+          onSeek={seek}
+          onAdd={() => newMarker()}
+          onAddFromMarks={markerFromMarks}
+          onMarkRange={markMarkerRange}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {smartcut && (
+        <SmartCutPanel
+          sequence={sequence}
+          files={files}
+          clip={clip}
+          apply={(edit) => commit(edit)}
+          onSeek={seek}
+          onPreview={setCutPreview}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {autocap && (
+        <AutoCaptionPanel
+          sequence={sequence}
+          files={files}
+          clip={clip}
+          getSequence={() => seqRef.current}
+          apply={(edit) => commit(edit)}
+          onClose={() => setPanel(null)}
+        />
+      )}
+    </>
+  );
+  const timelinePane = (
+    <section className="seq-timeline">
+      <div className="seq-timeline-toolbar">
+        <div className="seq-actions">
+          <button
+            disabled={!!busy || !undo.length}
+            onClick={() => {
+              const previous = undo.at(-1)!;
+              setRedo((h) => [...h, sequence]);
+              setUndo((h) => h.slice(0, -1));
+              setSequence(previous);
+            }}
+            aria-label="Undo"
+            title="Undo"
+          >
+            <Undo2 aria-hidden size={15} />
           </button>
+          <button
+            disabled={!!busy || !redo.length}
+            onClick={() => {
+              const next = redo.at(-1)!;
+              setUndo((h) => [...h, sequence]);
+              setRedo((h) => h.slice(0, -1));
+              setSequence(next);
+            }}
+            aria-label="Redo"
+            title="Redo"
+          >
+            <Redo2 aria-hidden size={15} />
+          </button>
+          <span className="seq-tb-sep" aria-hidden />
+          <div className="seq-tools" role="radiogroup" aria-label="Timeline tool">
+            {TRIM_TOOLS.map((x) => (
+              <button
+                key={x.id}
+                role="radio"
+                aria-checked={tool === x.id}
+                title={`${x.hint} (${x.key})`}
+                onClick={() => setTool(x.id)}
+              >
+                {x.label}
+              </button>
+            ))}
+          </div>
+          <span className="seq-tb-sep" aria-hidden />
+          <button
+            disabled={!!busy || !clip}
+            aria-label="Split at playhead"
+            title="Split the selected clip at the playhead"
+            onClick={() => clip && commit((s) => splitItem(s, clip.id, frame))}
+          >
+            <Scissors aria-hidden size={15} />
+          </button>
+          <button
+            disabled={!!busy || !clip}
+            aria-label="Delete"
+            title="Delete the selected clip, leaving a gap"
+            onClick={() => clip && commit((s) => deleteItem(s, clip.id))}
+          >
+            <Trash2 aria-hidden size={15} />
+          </button>
+          <button
+            disabled={!!busy || !clip}
+            aria-label="Ripple delete (this track)"
+            title="Delete the selected clip and close the gap on its track"
+            onClick={() => clip && commit((s) => deleteItem(s, clip.id, true))}
+          >
+            Ripple delete
+          </button>
+          <button
+            disabled={!!busy || !clip}
+            title="Cut the selected clip from its start to the playhead and close the gap (Q)"
+            onClick={() => clip && trimToPlayhead(clip, "q")}
+            aria-label="Trim start to playhead"
+          >
+            <ArrowLeftToLine aria-hidden size={15} />
+          </button>
+          <button
+            disabled={!!busy || !clip}
+            title="Cut the selected clip from the playhead to its end and close the gap (W)"
+            onClick={() => clip && trimToPlayhead(clip, "w")}
+            aria-label="Trim end to playhead"
+          >
+            <ArrowRightToLine aria-hidden size={15} />
+          </button>
+          <button
+            disabled={!!busy || !clip}
+            title="Move the selected clip's nearer edge to the playhead (E)"
+            onClick={() => clip && trimToPlayhead(clip, "e")}
+            aria-label="Extend to playhead"
+          >
+            <MoveHorizontal aria-hidden size={15} />
+          </button>
+          <span className="seq-tb-sep" aria-hidden />
+          <div className="seq-tools seq-marks" role="group" aria-label="Timeline marks">
+            <button
+              disabled={!!busy}
+              title="Mark the timeline In at the playhead (I)"
+              onClick={() => markTimeline("in")}
+              aria-label="Mark in"
+            >
+              In
+            </button>
+            <button
+              disabled={!!busy}
+              title="Mark the timeline Out at the playhead (O)"
+              onClick={() => markTimeline("out")}
+              aria-label="Mark out"
+            >
+              Out
+            </button>
+            <button
+              disabled={!!busy || !clip}
+              title="Mark the selected clip's span (X)"
+              onClick={() => clip && commit((s) => markClip(s, clip.id))}
+              aria-label="Mark clip"
+            >
+              Clip
+            </button>
+            <button
+              disabled={!!busy || (sequence.markIn === undefined && sequence.markOut === undefined)}
+              title="Clear the timeline In and Out (Alt+X)"
+              onClick={() => clearMarks(false)}
+              aria-label="Clear marks"
+            >
+              Clear
+            </button>
+            <button
+              disabled={!!busy || sequence.markIn === undefined || sequence.markOut === undefined}
+              title="Remove the marked range on unlocked tracks, leaving a gap (;)"
+              onClick={() => liftOrExtract(false)}
+            >
+              Lift
+            </button>
+            <button
+              disabled={!!busy || sequence.markIn === undefined || sequence.markOut === undefined}
+              title="Remove the marked range on unlocked tracks and close the gap (')"
+              onClick={() => liftOrExtract(true)}
+            >
+              Extract
+            </button>
+          </div>
+          <span className="seq-tb-sep" aria-hidden />
+          <button disabled={!!busy} onClick={newTitle}>
+            ＋ Title
+          </button>
+          <button disabled={!!busy} title="Pin a note at the playhead (N)" onClick={newNote}>
+            ＋ Note
+          </button>
+        </div>
+        <label className="seq-zoom">
+          <ZoomIn aria-hidden size={14} />
+          <span className="seq-visually-hidden">Zoom</span>
+          <input
+            aria-label="Timeline zoom"
+            type="range"
+            min={15}
+            max={100}
+            value={zoom}
+            onChange={(e) => setZoom(Number(e.target.value))}
+          />
+        </label>
+      </div>
+      <div className="seq-timeline-scroll">
+        <div className="seq-ruler" style={{ width: width + 140 }}>
+          <span className="seq-track-label">TIMELINE</span>
+          <div style={{ width }}>
+            {Array.from({ length: Math.ceil(timelineSeconds / 5) }, (_, i) => (
+              <button
+                disabled={!!busy}
+                key={i}
+                style={{ left: i * 5 * zoom }}
+                onClick={() =>
+                  seek(Math.min(i * 5 * sequence.fps, Math.max(0, totalFrames(sequence) - 1)))
+                }
+              >
+                {i * 5}s
+              </button>
+            ))}
+            {(sequence.markIn !== undefined || sequence.markOut !== undefined) && (
+              <i
+                className={`seq-mark-range ${sequence.markIn === undefined ? "out-only" : sequence.markOut === undefined ? "in-only" : ""}`}
+                aria-hidden="true"
+                title={`Timeline ${sequence.markIn !== undefined ? `In ${timecode(sequence.markIn, sequence.fps)}` : ""}${sequence.markIn !== undefined && sequence.markOut !== undefined ? " · " : ""}${sequence.markOut !== undefined ? `Out ${timecode(sequence.markOut, sequence.fps)}` : ""}`}
+                style={{
+                  left: ((sequence.markIn ?? sequence.markOut)! / sequence.fps) * zoom,
+                  width:
+                    sequence.markIn !== undefined && sequence.markOut !== undefined
+                      ? ((sequence.markOut - sequence.markIn + 1) / sequence.fps) * zoom
+                      : 2,
+                }}
+              />
+            )}
+            {sortMarkers(sequence.markers ?? []).map((m) => {
+              const label = `${m.name || "Marker"} · ${markerColor(m.color).label} · ${timecode(m.frame, sequence.fps)}${m.duration ? `–${timecode(m.frame + m.duration - 1, sequence.fps)}` : ""}`;
+              return (
+                <Fragment key={m.id}>
+                  {!!m.duration && (
+                    <i
+                      className="seq-marker-span"
+                      aria-hidden="true"
+                      style={{
+                        left: (m.frame / sequence.fps) * zoom,
+                        width: (m.duration / sequence.fps) * zoom,
+                        ["--marker" as string]: markerColor(m.color).hex,
+                      }}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="seq-markerflag"
+                    style={{
+                      left: (m.frame / sequence.fps) * zoom,
+                      ["--marker" as string]: markerColor(m.color).hex,
+                    }}
+                    title={`${label}${m.comment ? `\n${m.comment}` : ""}`}
+                    aria-label={`Marker ${label}`}
+                    onClick={() => {
+                      seek(m.frame);
+                      openMarkers(m.id);
+                    }}
+                  />
+                </Fragment>
+              );
+            })}
+            {sortNotes(sequence.notes ?? []).map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                className={`seq-notepin ${n.done ? "done" : ""}`}
+                style={{ left: (n.frame / sequence.fps) * zoom }}
+                title={`${timecode(n.frame, sequence.fps)} · ${n.text.trim() || "Empty note"}`}
+                aria-label={`Note at ${timecode(n.frame, sequence.fps)}: ${n.text.trim() || "empty"}`}
+                onClick={() => {
+                  seek(n.frame);
+                  openNote(n.id);
+                }}
+              />
+            ))}
+          </div>
+        </div>
+        {[...sequence.tracks.slice(0, 3).reverse(), ...sequence.tracks.slice(3)].map((t) => (
+          <div key={t.id} className="seq-track" style={{ width: width + 140 }}>
+            <div
+              className={`seq-track-label ${!t.muted && !trackHeard(sequence, t.id) ? "silenced" : ""}`}
+              title={
+                !t.muted && !trackHeard(sequence, t.id)
+                  ? "Silent while another track is soloed"
+                  : undefined
+              }
+            >
+              <strong>
+                {t.id}
+                {t.solo && <span className="seq-solo-badge">S</span>}
+              </strong>
+              <div>
+                <button
+                  disabled={!!busy}
+                  aria-label={`${t.locked ? "Unlock" : "Lock"} ${t.id}`}
+                  aria-pressed={t.locked}
+                  onClick={() =>
+                    commit((s) => ({
+                      ...s,
+                      tracks: s.tracks.map((x) =>
+                        x.id === t.id ? { ...x, locked: !x.locked } : x,
+                      ),
+                    }))
+                  }
+                >
+                  {t.locked ? "🔒" : "Lock"}
+                </button>
+                <button
+                  disabled={!!busy}
+                  aria-label={`Mute ${t.id}`}
+                  aria-pressed={t.muted}
+                  onClick={() =>
+                    commit((s) => ({
+                      ...s,
+                      tracks: s.tracks.map((x) => (x.id === t.id ? { ...x, muted: !x.muted } : x)),
+                    }))
+                  }
+                >
+                  M
+                </button>
+                {videoTrack(t.id) && (
+                  <button
+                    disabled={!!busy}
+                    aria-label={`Hide ${t.id}`}
+                    aria-pressed={t.hidden}
+                    onClick={() =>
+                      commit((s) => ({
+                        ...s,
+                        tracks: s.tracks.map((x) =>
+                          x.id === t.id ? { ...x, hidden: !x.hidden } : x,
+                        ),
+                      }))
+                    }
+                  >
+                    H
+                  </button>
+                )}
+              </div>
+            </div>
+            <div
+              className={`seq-lane ${videoTrack(t.id) ? "video" : "audio"} ${t.locked ? "locked" : ""}`}
+              style={{ width, backgroundSize: `${zoom * 5}px 100%` }}
+              onDragOver={(e) => {
+                if (!t.locked && !busy) e.preventDefault();
+              }}
+              onDrop={(e) => drop(e, t.id)}
+              onClick={(e) => {
+                if (e.target === e.currentTarget && !busy)
+                  seek(
+                    Math.min(
+                      Math.round(
+                        ((e.clientX - e.currentTarget.getBoundingClientRect().left) / zoom) *
+                          sequence.fps,
+                      ),
+                      Math.max(0, totalFrames(sequence) - 1),
+                    ),
+                  );
+              }}
+            >
+              {sequence.items
+                .filter((c) => c.track === t.id)
+                .sort((a, b) => a.start - b.start)
+                .map((c) => (
+                  <button
+                    key={c.id}
+                    className={`seq-clip ${selected === c.id ? "selected" : also.includes(c.id) ? "also" : ""} ${c.title ? "title" : !files.has(c.assetId) ? "missing" : ""}`}
+                    style={{
+                      left: (c.start / sequence.fps) * zoom,
+                      width: Math.max(5, (c.frames / sequence.fps) * zoom),
+                    }}
+                    disabled={!!busy}
+                    draggable={!busy && !t.locked && tool === "select"}
+                    data-tool={tool}
+                    onPointerDown={
+                      tool === "slip" || tool === "slide" ? (e) => startTrim(e, c, tool) : undefined
+                    }
+                    onPointerMove={moveTrim}
+                    onPointerUp={endTrim}
+                    onPointerCancel={endTrim}
+                    onDragStart={(e) =>
+                      gesture.current
+                        ? e.preventDefault()
+                        : e.dataTransfer.setData(
+                            "application/x-reelcraft",
+                            JSON.stringify({
+                              item: c.id,
+                              offset:
+                                ((e.clientX - e.currentTarget.getBoundingClientRect().left) /
+                                  zoom) *
+                                sequence.fps,
+                            }),
+                          )
+                    }
+                    onClick={(e) => pick(c, e.shiftKey || e.metaKey || e.ctrlKey)}
+                    aria-pressed={selection.includes(c.id)}
+                    title={`${assetOf(sequence, c).name} · ${c.frames} frames`}
+                  >
+                    <span>{assetOf(sequence, c).name}</span>
+                    <Waveform asset={assetOf(sequence, c)} item={c} fps={sequence.fps} />
+                    {!t.locked &&
+                      (tool === "select" || tool === "ripple" || tool === "roll") &&
+                      (["in", "out"] as const).map((side) => (
+                        <i
+                          key={side}
+                          className={`seq-trim-handle ${side} ${tool}`}
+                          aria-hidden="true"
+                          title={
+                            tool === "roll"
+                              ? "Drag to roll this edit point"
+                              : `Drag to ${tool === "ripple" ? "ripple-trim" : "trim"} the ${side === "in" ? "start" : "end"}`
+                          }
+                          onPointerDown={(e) =>
+                            startTrim(e, c, tool === "select" ? "trim" : tool, side)
+                          }
+                        />
+                      ))}
+                    {cutPreview?.itemId === c.id &&
+                      cutPreview.ranges.map(([a, b]) => (
+                        <i
+                          key={`${a}-${b}`}
+                          className="seq-cutmark"
+                          aria-hidden="true"
+                          style={{
+                            left: ((a - c.start) / sequence.fps) * zoom,
+                            width: Math.max(2, ((b - a) / sequence.fps) * zoom),
+                          }}
+                        />
+                      ))}
+                    {keyOffsets(c).map((f) => (
+                      <i
+                        key={f}
+                        className="seq-keymark"
+                        aria-hidden="true"
+                        style={{
+                          // Inset so markers on the first/last frame stay visible.
+                          left: Math.min(
+                            Math.max(4, (f / sequence.fps) * zoom),
+                            (c.frames / sequence.fps) * zoom - 6,
+                          ),
+                        }}
+                      />
+                    ))}
+                    {!!transitionFrames(sequence, c) && (
+                      <i
+                        className="seq-crossfade"
+                        title={transitionLabel(c.transition?.kind, c.transition?.edge)}
+                        style={{ width: (transitionFrames(sequence, c) / sequence.fps) * zoom }}
+                      />
+                    )}
+                  </button>
+                ))}
+              <div className="seq-playhead" style={{ left: (frame / sequence.fps) * zoom }} />
+            </div>
+          </div>
+        ))}
+      </div>
+      {trimHud && (
+        <div
+          className="seq-trim-hud"
+          role="status"
+          style={{ left: trimHud.x + 14, top: trimHud.y - 36 }}
+        >
+          {trimHud.text}
+        </div>
+      )}
+      <footer className="seq-footer">
+        <span>Local editing · 3-minute sequence limit · {sequence.items.length}/200 clips</span>
+        <span>
+          Autosave keeps edits{keepMedia ? " and media (in this browser)" : ""} · Sampled waveforms
+        </span>
+      </footer>
+    </section>
+  );
+  return (
+    <div className={`sequence-studio${compact ? " is-compact" : ""}`}>
+      <header className="seq-topbar">
+        <h1 className="seq-appname">
+          Sequence Studio <span>BETA</span>
+        </h1>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="seq-menu-trigger" disabled={!!busy}>
+              File <ChevronDown aria-hidden size={14} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="seq-menu">
+            <DropdownMenuItem onSelect={newProject}>New sequence</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openInput.current?.click()}>
+              Open project…
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={saveProject}>Save project</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => importInput.current?.click()}>
+              Import media…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <span className="seq-projname" title="Project name (rename it in the inspector)">
+          {sequence.name || "Untitled sequence"}
+        </span>
+        <div className="seq-topbar-end">
           <select
             aria-label="Export resolution"
             value={resolution}
@@ -1604,107 +3056,73 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           <button
             className="seq-primary"
             disabled={!!busy || !sequence.items.length}
-            onClick={() =>
-              void run("Preparing export…", async (signal) => {
-                const result = await exportSequence(
-                  structuredClone(sequence),
-                  new Map(files),
-                  resolution,
-                  signal,
-                  setBusy,
-                );
-                signal.throwIfAborted();
-                download(
-                  result.blob,
-                  `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.${result.extension}`,
-                );
-                toast.success(`Sequence exported at ${result.width}×${result.height}.`);
-              })
-            }
+            onClick={exportVideo}
           >
             Export sequence ↗
           </button>
-          <select
-            aria-label="WAV format"
-            value={wavBits}
-            disabled={!!busy}
-            title={WAV_FORMATS.find((f) => f.bits === wavBits)?.hint}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (validWavBits(v)) setWavBits(v);
-            }}
-          >
-            {WAV_FORMATS.map((f) => (
-              <option key={f.bits} value={f.bits} title={f.hint}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-          <button
-            disabled={
-              !!busy || !sequence.items.some((c) => !c.title && assetOf(sequence, c).hasAudio)
-            }
-            title="The sequence's mix as a 48 kHz stereo WAV file, as heard in the preview"
-            onClick={() =>
-              void run("Preparing WAV…", async (signal) => {
-                const bits = wavBits;
-                const result = await exportWav(
-                  structuredClone(sequence),
-                  new Map(files),
-                  bits,
-                  signal,
-                  setBusy,
-                );
-                signal.throwIfAborted();
-                download(result.blob, `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.wav`);
-                const length = `${Math.floor(result.seconds / 60)}:${String(Math.round(result.seconds % 60)).padStart(2, "0")}`;
-                const what = `${bits === 32 ? "32-bit float" : `${bits}-bit`} WAV (48 kHz stereo, ${length})`;
-                const over = result.peak > 0 ? `+${result.peak.toFixed(1)} dBFS` : "";
-                if (over && bits !== 32)
-                  toast.warning(`Exported a ${what}, but peaks reached ${over} and were clipped.`, {
-                    description:
-                      "Lower the output gain (Mixer or Loudness), or export 32-bit float to keep the peaks.",
-                    duration: 10000,
-                  });
-                else
-                  toast.success(`Exported a ${what}.`, {
-                    description: over
-                      ? `Peaks reach ${over}; the float file keeps them, but turn the output gain down before delivery.`
-                      : undefined,
-                  });
-              })
-            }
-          >
-            Export WAV ↓
-          </button>
-          <button
-            disabled={!!busy || !sequence.items.some((c) => !c.title)}
-            title="Final Cut Pro 7 XML for Adobe Premiere Pro (File › Import) and DaVinci Resolve (File › Import › Timeline)"
-            onClick={() => {
-              const r = sequenceToFcpXml(sequence, resolution);
-              download(
-                new Blob([r.xml], { type: "application/xml" }),
-                `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.xml`,
-              );
-              toast.success(`Exported ${r.clips} clips for Premiere Pro / DaVinci Resolve.`, {
-                description: [
-                  "Put the .xml next to your media files, import it, then relink the media when asked.",
-                  ...(r.notes.length ? ["Not carried over:", ...r.notes.map((n) => `• ${n}`)] : []),
-                ].join("\n"),
-                duration: 12000,
-                className: "seq-toast-multiline",
-              });
-            }}
-          >
-            Export XML (Premiere/Resolve)
-          </button>
-          <button
-            disabled={!!busy || !sequence.items.some((c) => !c.title)}
-            title="CMX 3600 edit decision lists, one per track, for Premiere Pro, DaVinci Resolve, Avid and other editors"
-            onClick={() => setEdlOpen(true)}
-          >
-            Export EDL…
-          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="seq-menu-trigger" disabled={!!busy}>
+                More exports <ChevronDown aria-hidden size={14} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="seq-menu"
+              onCloseAutoFocus={(e) => {
+                // A dialog chosen in the menu opens once the menu has let go of the focus.
+                if (!dialogFromMenu.current) return;
+                e.preventDefault();
+                dialogFromMenu.current = false;
+                setEdlOpen(true);
+              }}
+            >
+              <DropdownMenuLabel>Audio</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={String(wavBits)}
+                onValueChange={(v) => {
+                  const bits = Number(v);
+                  if (validWavBits(bits)) setWavBits(bits);
+                }}
+              >
+                {WAV_FORMATS.map((f) => (
+                  <DropdownMenuRadioItem
+                    key={f.bits}
+                    value={String(f.bits)}
+                    title={f.hint}
+                    onSelect={(e) => e.preventDefault()}
+                  >
+                    {f.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <DropdownMenuItem
+                disabled={noSound}
+                title="The sequence's mix as a 48 kHz stereo WAV file, as heard in the preview"
+                onSelect={exportWavFile}
+              >
+                Export WAV ↓
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Other editors</DropdownMenuLabel>
+              <DropdownMenuItem
+                disabled={noMedia}
+                title="Final Cut Pro 7 XML for Adobe Premiere Pro (File › Import) and DaVinci Resolve (File › Import › Timeline)"
+                onSelect={exportXml}
+              >
+                Export XML (Premiere/Resolve)
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={noMedia}
+                title="CMX 3600 edit decision lists, one per track, for Premiere Pro, DaVinci Resolve, Avid and other editors"
+                onSelect={() => {
+                  dialogFromMenu.current = true;
+                }}
+              >
+                Export EDL…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
       <input
@@ -1782,653 +3200,113 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           </p>
         )
       )}
-      <fieldset disabled={!!busy} className="seq-workspace">
-        <aside className="seq-bin">
-          <div className="seq-panel-heading">
-            <span>MEDIA BIN · {sequence.assets.length}</span>
-            <button onClick={() => importInput.current?.click()}>+ Import</button>
-          </div>
-          <p className="seq-subtle">
-            Drag media to a track, or use + V1 / + A1. Videos include their audio.
-          </p>
-          <label className="seq-subtle seq-keep">
-            <input
-              type="checkbox"
-              checked={keepMedia}
-              onChange={(e) => {
-                const on = e.target.checked;
-                setKeepMediaState(on);
-                setRememberMedia(on);
-                if (on) files.forEach((f, id) => void keepFile(id, f));
-                else void pruneMedia("", new Set());
-              }}
-            />
-            Keep media after refresh (stored only in this browser; applies to both editors)
-          </label>
-          <div className="seq-assets">
-            {!sequence.assets.length && (
-              <button className="seq-import-empty" onClick={() => importInput.current?.click()}>
-                ＋<strong>Bring your footage</strong>
-                <span>
-                  Videos, music and images
-                  <br />
-                  Multiple files supported
-                </span>
-              </button>
-            )}
-            {sequence.assets.map((a) => (
-              <div
-                key={a.id}
-                className={`seq-asset ${source === a.id ? "is-selected" : ""}`}
-                draggable={!busy && files.has(a.id)}
-                onDragStart={(e) =>
-                  e.dataTransfer.setData("application/x-reelcraft", JSON.stringify({ asset: a.id }))
-                }
-              >
-                <button className="seq-asset-name" onClick={() => setSource(a.id)}>
-                  <span>{a.kind === "video" ? "▣" : a.kind === "image" ? "▧" : "♫"}</span>
-                  <strong>{a.name}</strong>
-                </button>
-                <small>
-                  {a.kind === "image" ? "Image" : `${a.duration.toFixed(1)} s`} · {a.kind}
-                </small>
-                <div className="seq-actions">
-                  <button
-                    className="seq-remove"
-                    aria-label={`Remove ${a.name} from the bin`}
-                    title="Remove from bin"
-                    onClick={() => {
-                      const uses = sequence.items.filter((c) => c.assetId === a.id).length;
-                      if (
-                        uses &&
-                        !window.confirm(
-                          `Remove "${a.name}" and its ${uses} clip${uses === 1 ? "" : "s"} from the timeline? You can undo this.`,
-                        )
-                      )
-                        return;
-                      commit((s) => removeAsset(s, a.id));
-                      if (source === a.id) setSource("");
-                      if (sequence.items.some((c) => c.id === selected && c.assetId === a.id))
-                        setSelected("");
-                      toast.success(`Removed ${a.name}`, {
-                        description: "Use Undo to bring it back.",
-                      });
-                    }}
-                  >
-                    Remove
-                  </button>
-                  {!files.has(a.id) ? (
-                    <button
-                      onClick={() => {
-                        relinkId.current = a.id;
-                        relinkInput.current?.click();
-                      }}
-                    >
-                      Relink source
-                    </button>
-                  ) : (
-                    <>
-                      {a.kind !== "audio" && (
-                        <button
-                          onClick={() =>
-                            commit((s) =>
-                              addItem(
-                                s,
-                                a.id,
-                                "V1",
-                                Math.max(0, ...s.items.filter((c) => c.track === "V1").map(end)),
-                              ),
-                            )
-                          }
-                        >
-                          + V1
-                        </button>
-                      )}
-                      {a.hasAudio && (
-                        <button
-                          onClick={() =>
-                            commit((s) =>
-                              addItem(
-                                s,
-                                a.id,
-                                "A1",
-                                Math.max(0, ...s.items.filter((c) => c.track === "A1").map(end)),
-                              ),
-                            )
-                          }
-                        >
-                          + A1
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-          <Source
-            active={active}
-            asset={sourceAsset}
-            file={sourceAsset ? files.get(sourceAsset.id) : undefined}
-            fps={sequence.fps}
-            timeRef={sourceTime}
-            shuttleRef={sourceShuttle}
-            targets={{
-              video: sequence.targets?.video ?? "V1",
-              audio: sequence.targets?.audio ?? "A1",
-            }}
-            disabled={!!busy}
-            onMark={(which) => (which === "clear" ? clearMarks(true) : markSource(which))}
-            onEdit={threePoint}
-            onTarget={(t) => commit((s) => setTarget(s, t))}
-          />
-        </aside>
-        <SequencePreview
-          sequence={sequence}
-          files={files}
-          frame={frame}
-          onFrame={setFrame}
-          disabled={!!busy || !active}
-          seekVersion={seekVersion}
-          transport={transport}
-          selected={selected}
-          onSelect={(c) => pick(c, false)}
-          banner={notesAt(sequence.notes, frame, sequence.fps * 2)}
-          onBanner={openNote}
-          onActivate={(c) => {
-            if (c.title) requestAnimationFrame(() => titleText.current?.select());
-          }}
-          onTransform={(id, at, values, gesture) =>
-            commit((s) => {
-              const c = s.items.find((x) => x.id === id);
-              return c ? patchItem(s, id, valuesPatch(c, at, values)) : s;
-            }, gesture)
-          }
-          maskEdit={
-            clip &&
-            maskEditing === clip.id &&
-            clip.colorGrade?.mask &&
-            !trackOf(sequence, clip.track).locked
-              ? {
-                  id: clip.id,
-                  onChange: (mask, gesture) =>
-                    commit((s) => {
-                      const c = s.items.find((x) => x.id === clip.id);
-                      return c?.colorGrade
-                        ? patchItem(s, c.id, { colorGrade: { ...c.colorGrade, mask } })
-                        : s;
-                    }, gesture),
-                  onDone: () => setMaskEditTarget(null),
-                }
-              : undefined
-          }
-        />
-        <aside className="seq-inspector">
-          <div className="seq-panel-heading">INSPECTOR</div>
-          <label className="seq-field">
-            Project name
-            <input
-              value={sequence.name}
-              maxLength={80}
-              onChange={(e) => commit((s) => ({ ...s, name: e.target.value }))}
-            />
-          </label>
-          <div className="seq-field-pair">
-            <label className="seq-field">
-              Canvas
-              <select
-                value={sequence.aspect}
-                onChange={(e) =>
-                  commit((s) => ({ ...s, aspect: e.target.value as Sequence["aspect"] }))
-                }
-              >
-                <option>16:9</option>
-                <option>9:16</option>
-                <option>1:1</option>
-              </select>
-            </label>
-            <label className="seq-field">
-              Frame rate
-              <select
-                value={sequence.fps}
-                onChange={(e) => commit((s) => changeFps(s, Number(e.target.value) as 24 | 30))}
-              >
-                <option value={24}>24 fps</option>
-                <option value={30}>30 fps</option>
-              </select>
-            </label>
-          </div>
-          <fieldset className="seq-enhancer">
-            <h2>Video Enhancer</h2>
-            <p className="seq-subtle">
-              Applies to the entire sequence. Preview and export use the same adjustments.
-            </p>
-            <button
-              aria-pressed={enhancement.enabled}
-              onClick={() => updateEnhancement({ enabled: !enhancement.enabled })}
-            >
-              {enhancement.enabled ? "Enhancement on · Compare original" : "Enable enhancement"}
-            </button>
-            <div className="seq-actions">
-              <button onClick={() => updateEnhancement(ENHANCE_PRESETS.balanced)}>Balanced</button>
-              <button onClick={() => updateEnhancement(ENHANCE_PRESETS.lowLight)}>Low light</button>
-              <button onClick={() => updateEnhancement(ENHANCE_PRESETS.vivid)}>Vivid</button>
-            </div>
-            <fieldset disabled={!enhancement.enabled}>
-              <Numeric
-                label="Exposure (stops)"
-                value={enhancement.exposure}
-                min={-2}
-                max={2}
-                step={0.1}
-                onChange={(v) => updateEnhancement({ exposure: v })}
-              />
-              <Numeric
-                label="Contrast (%)"
-                value={enhancement.contrast * 100}
-                min={50}
-                max={150}
-                onChange={(v) => updateEnhancement({ contrast: v / 100 })}
-              />
-              <Numeric
-                label="Saturation (%)"
-                value={enhancement.saturation * 100}
-                min={0}
-                max={200}
-                onChange={(v) => updateEnhancement({ saturation: v / 100 })}
-              />
-              <Numeric
-                label="Sharpen (%)"
-                value={enhancement.sharpen * 100}
-                min={0}
-                max={100}
-                onChange={(v) => updateEnhancement({ sharpen: v / 100 })}
-              />
-            </fieldset>
-            <button onClick={() => updateEnhancement(DEFAULT_ENHANCEMENT)}>
-              Reset enhancement
-            </button>
-            <p className="seq-subtle">
-              Export: {outputSize.width}×{outputSize.height} · {sequence.fps} fps. Lower-resolution
-              media is upscaled; enhancement cannot reconstruct missing detail. 4K uses more memory
-              and rendering time.
-            </p>
+      {compact ? (
+        <div className="seq-compact">
+          <fieldset disabled={!!busy} className="seq-compact-monitor">
+            {monitorPane}
           </fieldset>
-          {clip ? (
-            <fieldset disabled={sequence.tracks.find((t) => t.id === clip.track)?.locked}>
-              <h2>{assetOf(sequence, clip).name}</h2>
-              <div className="seq-actions seq-attr-actions">
-                <button type="button" onClick={() => copyAttributes(clip)}>
-                  Copy attributes
-                </button>
-                <button type="button" disabled={!copied} onClick={() => setPasting(true)}>
-                  Paste attributes…
-                </button>
-              </div>
-              {(copied || selection.length > 1) && (
-                <p className="seq-subtle">
-                  {copied ? `Copied: ${copied.name}.` : ""}
-                  {selection.length > 1 ? ` ${selection.length} clips selected.` : ""}
-                </p>
-              )}
-              <label className="seq-field">
-                Track
-                <select
-                  value={clip.track}
-                  onChange={(e) => patch({ track: e.target.value as TrackId })}
-                >
-                  {sequence.tracks.map((t) => (
-                    <option key={t.id}>{t.id}</option>
-                  ))}
-                </select>
-              </label>
-              <div className="seq-field-pair">
-                <Numeric
-                  label="Start (frames)"
-                  value={clip.start}
-                  onChange={(v) => patch({ start: v })}
-                  min={0}
-                />
-                <Numeric
-                  label="Length (frames)"
-                  value={clip.frames}
-                  onChange={(v) => patch({ frames: v })}
-                  min={1}
-                />
-              </div>
-              {clip.title ? (
-                <TitleControls
-                  title={clip.title}
-                  textRef={titleText}
-                  onApplyToCaptions={() => restyleCaptions(clip)}
-                  brandFont={
-                    projectKit?.fontFile
-                      ? { family: kitFamily(projectKit), label: projectKit.name }
-                      : undefined
-                  }
-                  onChange={(t, key) =>
-                    commit((s) => {
-                      const c = s.items.find((x) => x.id === clip.id);
-                      return c?.title ? patchItem(s, c.id, { title: { ...c.title, ...t } }) : s;
-                    }, `title-${key}-${clip.id}`)
-                  }
-                  onPreset={(p) =>
-                    commit((s) => {
-                      const c = s.items.find((x) => x.id === clip.id);
-                      return c?.title
-                        ? patchItem(s, c.id, {
-                            title: {
-                              ...c.title,
-                              ...(projectKit ? brandPreset(p.title, projectKit) : p.title),
-                              text: c.title.text,
-                            },
-                            x: p.place.x,
-                            y: p.place.y,
-                          })
-                        : s;
-                    })
-                  }
-                />
-              ) : (
-                <Numeric
-                  label="Source in (seconds)"
-                  value={clip.sourceIn}
-                  step={1 / sequence.fps}
-                  min={0}
-                  onChange={(v) => patch({ sourceIn: v })}
-                />
-              )}
-              <p className="seq-subtle seq-keyhint">
-                ◆ sets a keyframe at the playhead. Once a value has keyframes, editing it at the
-                playhead adds or updates one; ✕ stops animating it.
-              </p>
-              {!clip.title && (
-                <Keyed
-                  label="Volume (%)"
-                  prop="volume"
-                  clip={clip}
-                  frame={frame}
-                  min={0}
-                  max={100}
-                  onPatch={patch}
-                  onSeek={seek}
-                />
-              )}
-              {!clip.title && assetOf(sequence, clip).hasAudio && (
-                <AudioFxControls clip={clip} commit={commit} />
-              )}
-              {videoTrack(clip.track) && (
-                <>
-                  <div className="seq-field-pair">
-                    <Keyed
-                      label="Position X (%)"
-                      prop="x"
-                      clip={clip}
-                      frame={frame}
-                      min={0}
-                      max={100}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                    <Keyed
-                      label="Position Y (%)"
-                      prop="y"
-                      clip={clip}
-                      frame={frame}
-                      min={0}
-                      max={100}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                  </div>
-                  <div className="seq-field-pair">
-                    <Keyed
-                      label="Scale (%)"
-                      prop="scale"
-                      clip={clip}
-                      frame={frame}
-                      min={10}
-                      max={300}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                    <Keyed
-                      label="Opacity (%)"
-                      prop="opacity"
-                      clip={clip}
-                      frame={frame}
-                      min={0}
-                      max={100}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                  </div>
-                  <Keyed
-                    label="Rotation (°)"
-                    prop="rotation"
-                    clip={clip}
-                    frame={frame}
-                    unit={1}
-                    min={-360}
-                    max={360}
-                    onPatch={patch}
-                    onSeek={seek}
-                  />
-                  <div className="seq-field-pair">
-                    <Keyed
-                      label="Crop left (%)"
-                      prop="cropLeft"
-                      clip={clip}
-                      frame={frame}
-                      min={0}
-                      max={90}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                    <Keyed
-                      label="Crop right (%)"
-                      prop="cropRight"
-                      clip={clip}
-                      frame={frame}
-                      min={0}
-                      max={90}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                  </div>
-                  <div className="seq-field-pair">
-                    <Keyed
-                      label="Crop top (%)"
-                      prop="cropTop"
-                      clip={clip}
-                      frame={frame}
-                      min={0}
-                      max={90}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                    <Keyed
-                      label="Crop bottom (%)"
-                      prop="cropBottom"
-                      clip={clip}
-                      frame={frame}
-                      min={0}
-                      max={90}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                  </div>
-                  <p className="seq-subtle">
-                    Or work on the picture: drag to move, corners to scale, the knob to rotate, and
-                    Crop for edge handles.
-                  </p>
-                  <CompositingControls clip={clip} commit={commit} />
-                  <div className="seq-effects" role="group" aria-label="Effects">
-                    <span className="seq-transition-title">Effects</span>
-                    <Keyed
-                      label="Blur (%)"
-                      prop="blur"
-                      clip={clip}
-                      frame={frame}
-                      min={0}
-                      max={100}
-                      onPatch={patch}
-                      onSeek={seek}
-                    />
-                    <div className="seq-field-pair">
-                      <Keyed
-                        label="Sharpen (%)"
-                        prop="sharpen"
-                        clip={clip}
-                        frame={frame}
-                        min={0}
-                        max={100}
-                        onPatch={patch}
-                        onSeek={seek}
-                      />
-                      <Keyed
-                        label="Vignette (%)"
-                        prop="vignette"
-                        clip={clip}
-                        frame={frame}
-                        min={0}
-                        max={100}
-                        onPatch={patch}
-                        onSeek={seek}
-                      />
-                    </div>
-                  </div>
-                  {!clip.title && (
-                    <>
-                      <label className="seq-field">
-                        Fit
-                        <select
-                          value={clip.fit}
-                          onChange={(e) => patch({ fit: e.target.value as Item["fit"] })}
-                        >
-                          <option value="contain">Contain</option>
-                          <option value="cover">Fill / crop</option>
-                        </select>
-                      </label>
-                      <details className="seq-colour" open>
-                        <summary>Colour</summary>
-                        <div className="seq-colour-body">
-                          <ScopesPanel note="Measures the program monitor (all tracks, after the Video Enhancer)." />
-                          <GradeControls
-                            maskTarget={clip.id}
-                            maskClock={{
-                              t:
-                                frame >= clip.start && frame < end(clip)
-                                  ? clip.sourceIn + (frame - clip.start) / sequence.fps
-                                  : null,
-                              // A key's source time → the timeline frame showing it.
-                              seek: (t) =>
-                                seek(clip.start + Math.round((t - clip.sourceIn) * sequence.fps)),
-                              range: [
-                                clip.sourceIn,
-                                clip.sourceIn + (clip.frames - 1) / sequence.fps,
-                              ],
-                              // Still images don't move; only video clips can be tracked.
-                              track:
-                                assetOf(sequence, clip).kind === "video"
-                                  ? ({ dir, ...req }) => {
-                                      const file = files.get(clip.assetId);
-                                      if (!file)
-                                        return Promise.reject(
-                                          new Error("Relink this clip's media to track."),
-                                        );
-                                      return trackMask({
-                                        ...req,
-                                        file,
-                                        to:
-                                          dir > 0
-                                            ? clip.sourceIn + (clip.frames - 1) / sequence.fps
-                                            : clip.sourceIn,
-                                        rate: sequence.fps,
-                                      });
-                                    }
-                                  : undefined,
-                            }}
-                            value={clip.colorGrade}
-                            onChange={(colorGrade) =>
-                              commit(
-                                (s) => patchItem(s, clip.id, { colorGrade }),
-                                `cgrade-${clip.id}`,
-                              )
-                            }
-                            onApplyAll={() => {
-                              commit((s) => ({
-                                ...s,
-                                items: s.items.map((i) =>
-                                  videoTrack(i.track) && !trackOf(s, i.track)?.locked
-                                    ? { ...i, colorGrade: clip.colorGrade }
-                                    : i,
-                                ),
-                              }));
-                              toast.success("Applied this grade to every unlocked video clip.");
-                            }}
-                          />
-                          <SequenceColourMatch
-                            sequence={sequence}
-                            files={files}
-                            clip={clip}
-                            apply={(edit) => commit(edit)}
-                          />
-                          <LookControls
-                            value={clip.grade}
-                            onChange={(grade) =>
-                              commit((s) => patchItem(s, clip.id, { grade }), `look-${clip.id}`)
-                            }
-                            onApplyAll={(grade) => {
-                              commit((s) => ({
-                                ...s,
-                                items: s.items.map((i) =>
-                                  videoTrack(i.track) && !trackOf(s, i.track)?.locked
-                                    ? { ...i, grade: { ...grade } }
-                                    : i,
-                                ),
-                              }));
-                              toast.success("Applied this look to every unlocked video clip.");
-                            }}
-                            onLookDeleted={(id) =>
-                              commit((s) => ({
-                                ...s,
-                                items: s.items.map((i) =>
-                                  i.grade?.lookId === id ? { ...i, grade: undefined } : i,
-                                ),
-                              }))
-                            }
-                          />
-                        </div>
-                      </details>
-                    </>
-                  )}
-                </>
-              )}
-              <div className="seq-field-pair">
-                <Numeric
-                  label="Fade in (frames)"
-                  value={clip.fadeIn}
-                  min={0}
-                  onChange={(v) => patch({ fadeIn: v })}
-                />
-                <Numeric
-                  label="Fade out (frames)"
-                  value={clip.fadeOut}
-                  min={0}
-                  onChange={(v) => patch({ fadeOut: v })}
-                />
-              </div>
-              <TransitionControls sequence={sequence} clip={clip} commit={commit} />
-              <p className="seq-subtle">Fades affect picture and audio. V3 overlays V2 and V1.</p>
-            </fieldset>
-          ) : (
-            <div className="seq-inspector-empty">
-              Select a timeline clip to trim, position, animate, mix and add fades.
+          <nav className="seq-tabs" aria-label="Workspace">
+            {views.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                aria-pressed={v.active}
+                aria-label={v.name}
+                title={v.name === v.label ? v.title : `${v.name} — ${v.title}`}
+                disabled={!!busy && v.panel}
+                onClick={v.onClick}
+              >
+                {v.icon}
+                <span>{v.label}</span>
+                {v.badge && <small>{v.badge}</small>}
+              </button>
+            ))}
+          </nav>
+          <div className="seq-compact-body">
+            <div hidden={view !== "timeline"} className="seq-view">
+              {timelinePane}
             </div>
-          )}
-        </aside>
-      </fieldset>
+            <fieldset hidden={view !== "media"} disabled={!!busy} className="seq-view">
+              {binPane}
+            </fieldset>
+            <fieldset hidden={view !== "source"} disabled={!!busy} className="seq-view">
+              {sourcePane}
+            </fieldset>
+            <fieldset hidden={view !== "inspector"} disabled={!!busy} className="seq-view">
+              {inspectorPane}
+            </fieldset>
+            {panel && (
+              <div hidden={view !== "panel"} className="seq-view seq-dock-panel">
+                {panelPane}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <Group orientation="vertical" className="seq-main" {...mainLayout}>
+          <Panel id="upper" defaultSize="58" minSize="25">
+            <Group orientation="horizontal" className="seq-upper" {...upperLayout}>
+              <Panel id="left" defaultSize="21" minSize="14">
+                <fieldset disabled={!!busy} className="seq-pane">
+                  <Group orientation="vertical" {...leftLayout}>
+                    <Panel id="bin" defaultSize="50" minSize="20">
+                      {binPane}
+                    </Panel>
+                    <Separator className="seq-splitter" />
+                    <Panel id="source" defaultSize="50" minSize="20">
+                      {sourcePane}
+                    </Panel>
+                  </Group>
+                </fieldset>
+              </Panel>
+              <Separator className="seq-splitter" />
+              <Panel id="centre" minSize="28">
+                <fieldset disabled={!!busy} className="seq-pane">
+                  {monitorPane}
+                </fieldset>
+              </Panel>
+              <Separator className="seq-splitter" />
+              <Panel id="right" defaultSize="27" minSize="18">
+                <div className="seq-dock">
+                  <div className="seq-dock-body">
+                    <fieldset hidden={dockShowsPanel} disabled={!!busy} className="seq-pane">
+                      {inspectorPane}
+                    </fieldset>
+                    {panel && (
+                      <div hidden={!dockShowsPanel} className="seq-pane seq-dock-panel">
+                        {panelPane}
+                      </div>
+                    )}
+                  </div>
+                  <nav className="seq-rail" aria-label="Panels">
+                    {views
+                      .filter((v) => v.id === "inspector" || v.panel)
+                      .map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          aria-pressed={v.active}
+                          aria-label={v.name}
+                          title={v.name === v.label ? v.title : `${v.name} — ${v.title}`}
+                          disabled={!!busy && v.panel}
+                          onClick={v.onClick}
+                        >
+                          {v.icon}
+                          <span>{v.label}</span>
+                          {v.badge && <small>{v.badge}</small>}
+                        </button>
+                      ))}
+                  </nav>
+                </div>
+              </Panel>
+            </Group>
+          </Panel>
+          <Separator className="seq-splitter" />
+          <Panel id="lower" minSize="22">
+            {timelinePane}
+          </Panel>
+        </Group>
+      )}
       {edlOpen && <EdlDialog sequence={sequence} onClose={() => setEdlOpen(false)} />}
       {pasting && copied && (
         <PasteAttributesDialog
@@ -2448,610 +3326,6 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
           }}
         />
       )}
-      <section className="seq-timeline">
-        {brandOpen && (
-          <BrandKitPanel
-            sequence={sequence}
-            setProjectKit={(brandKitId) => commit((s) => ({ ...s, brandKitId }))}
-            onApplyAll={applyKit}
-            onAddLogo={addLogo}
-            onClose={() => setBrandOpen(false)}
-          />
-        )}
-        {mixerOpen && (
-          <MixerPanel
-            sequence={sequence}
-            frame={frame}
-            commit={commit}
-            onClose={() => setMixerOpen(false)}
-          />
-        )}
-        {loudOpen && (
-          <LoudnessPanel
-            sequence={sequence}
-            files={files}
-            frame={frame}
-            setGain={(gain, key) => commit((s) => ({ ...s, outputGain: gain || undefined }), key)}
-            onSeek={seek}
-            onClose={() => setLoudOpen(false)}
-          />
-        )}
-        {notesOpen && (
-          <NotesPanel
-            sequence={sequence}
-            frame={frame}
-            focus={focusNote}
-            onFocused={() => setFocusNote(null)}
-            change={(notes, key) => commit((s) => ({ ...s, notes }), key)}
-            onSeek={seek}
-            onAdd={newNote}
-            onClose={() => setNotesOpen(false)}
-          />
-        )}
-        {markersOpen && (
-          <MarkersPanel
-            sequence={sequence}
-            frame={frame}
-            focus={focusMarker}
-            onFocused={() => setFocusMarker(null)}
-            change={(markers, key) => commit((s) => ({ ...s, markers }), key)}
-            onSeek={seek}
-            onAdd={() => newMarker()}
-            onAddFromMarks={markerFromMarks}
-            onMarkRange={markMarkerRange}
-            onClose={() => setMarkersOpen(false)}
-          />
-        )}
-        {smartcut && (
-          <SmartCutPanel
-            sequence={sequence}
-            files={files}
-            clip={clip}
-            apply={(edit) => commit(edit)}
-            onSeek={seek}
-            onPreview={setCutPreview}
-            onClose={() => setSmartcut(false)}
-          />
-        )}
-        {autocap && (
-          <AutoCaptionPanel
-            sequence={sequence}
-            files={files}
-            clip={clip}
-            getSequence={() => seqRef.current}
-            apply={(edit) => commit(edit)}
-            onClose={() => setAutocap(false)}
-          />
-        )}
-        <div className="seq-timeline-toolbar">
-          <div className="seq-actions">
-            <button
-              disabled={!!busy || !undo.length}
-              onClick={() => {
-                const previous = undo.at(-1)!;
-                setRedo((h) => [...h, sequence]);
-                setUndo((h) => h.slice(0, -1));
-                setSequence(previous);
-              }}
-            >
-              ↶ Undo
-            </button>
-            <button
-              disabled={!!busy || !redo.length}
-              onClick={() => {
-                const next = redo.at(-1)!;
-                setUndo((h) => [...h, sequence]);
-                setRedo((h) => h.slice(0, -1));
-                setSequence(next);
-              }}
-            >
-              ↷ Redo
-            </button>
-            <button disabled={!!busy} onClick={newTitle}>
-              ＋ Title
-            </button>
-            <button
-              disabled={!!busy}
-              aria-pressed={autocap}
-              aria-expanded={autocap}
-              title="Transcribe captions on this device, or import / download .srt and .vtt subtitle files"
-              onClick={() => {
-                setAutocap((v) => !v);
-                setSmartcut(false);
-                setNotesOpen(false);
-                setMarkersOpen(false);
-                setBrandOpen(false);
-                setLoudOpen(false);
-                setMixerOpen(false);
-              }}
-            >
-              Auto-captions
-            </button>
-            <button
-              disabled={!!busy}
-              aria-pressed={smartcut}
-              aria-expanded={smartcut}
-              onClick={() => {
-                setSmartcut((v) => !v);
-                setAutocap(false);
-                setNotesOpen(false);
-                setMarkersOpen(false);
-                setBrandOpen(false);
-                setLoudOpen(false);
-                setMixerOpen(false);
-              }}
-            >
-              Smart cut
-            </button>
-            <button
-              disabled={!!busy}
-              aria-pressed={brandOpen}
-              aria-expanded={brandOpen}
-              onClick={() => {
-                setBrandOpen((v) => !v);
-                setLoudOpen(false);
-                setMixerOpen(false);
-                setSmartcut(false);
-                setAutocap(false);
-                setNotesOpen(false);
-                setMarkersOpen(false);
-              }}
-            >
-              Brand kit{projectKit ? ` · ${projectKit.name}` : ""}
-            </button>
-            <button
-              disabled={!!busy}
-              aria-pressed={mixerOpen}
-              aria-expanded={mixerOpen}
-              onClick={() => {
-                setMixerOpen((v) => !v);
-                setLoudOpen(false);
-                setSmartcut(false);
-                setAutocap(false);
-                setNotesOpen(false);
-                setMarkersOpen(false);
-                setBrandOpen(false);
-              }}
-            >
-              Mixer{sequence.tracks.some((t) => t.solo) ? " · Solo" : ""}
-            </button>
-            <button
-              disabled={!!busy}
-              aria-pressed={loudOpen}
-              aria-expanded={loudOpen}
-              onClick={() => {
-                setLoudOpen((v) => !v);
-                setMixerOpen(false);
-                setSmartcut(false);
-                setAutocap(false);
-                setNotesOpen(false);
-                setMarkersOpen(false);
-                setBrandOpen(false);
-              }}
-            >
-              Loudness
-              {sequence.outputGain
-                ? ` · ${sequence.outputGain > 0 ? "+" : ""}${sequence.outputGain.toFixed(1)} dB`
-                : ""}
-            </button>
-            <button disabled={!!busy} title="Pin a note at the playhead (N)" onClick={newNote}>
-              ＋ Note
-            </button>
-            <button
-              disabled={!!busy}
-              aria-pressed={notesOpen}
-              aria-expanded={notesOpen}
-              onClick={() => {
-                setNotesOpen((v) => !v);
-                setMarkersOpen(false);
-                setSmartcut(false);
-                setAutocap(false);
-                setBrandOpen(false);
-                setLoudOpen(false);
-                setMixerOpen(false);
-              }}
-            >
-              Notes
-              {sequence.notes?.length ? ` (${sequence.notes.filter((n) => !n.done).length})` : ""}
-            </button>
-            <button
-              disabled={!!busy}
-              aria-pressed={markersOpen}
-              aria-expanded={markersOpen}
-              title="Named, coloured markers: M adds one, Shift+M / Alt+M jump between them"
-              onClick={() => (markersOpen ? setMarkersOpen(false) : openMarkers(null))}
-            >
-              Markers{sequence.markers?.length ? ` (${sequence.markers.length})` : ""}
-            </button>
-            <div className="seq-tools" role="radiogroup" aria-label="Timeline tool">
-              {TRIM_TOOLS.map((x) => (
-                <button
-                  key={x.id}
-                  role="radio"
-                  aria-checked={tool === x.id}
-                  title={`${x.hint} (${x.key})`}
-                  onClick={() => setTool(x.id)}
-                >
-                  {x.label}
-                </button>
-              ))}
-            </div>
-            <button
-              disabled={!!busy || !clip}
-              onClick={() => clip && commit((s) => splitItem(s, clip.id, frame))}
-            >
-              Split at playhead
-            </button>
-            <button
-              disabled={!!busy || !clip}
-              onClick={() => clip && commit((s) => deleteItem(s, clip.id))}
-            >
-              Delete
-            </button>
-            <button
-              disabled={!!busy || !clip}
-              onClick={() => clip && commit((s) => deleteItem(s, clip.id, true))}
-            >
-              Ripple delete (this track)
-            </button>
-            <button
-              disabled={!!busy || !clip}
-              title="Cut the selected clip from its start to the playhead and close the gap (Q)"
-              onClick={() => clip && trimToPlayhead(clip, "q")}
-            >
-              Trim start to playhead
-            </button>
-            <button
-              disabled={!!busy || !clip}
-              title="Cut the selected clip from the playhead to its end and close the gap (W)"
-              onClick={() => clip && trimToPlayhead(clip, "w")}
-            >
-              Trim end to playhead
-            </button>
-            <button
-              disabled={!!busy || !clip}
-              title="Move the selected clip's nearer edge to the playhead (E)"
-              onClick={() => clip && trimToPlayhead(clip, "e")}
-            >
-              Extend to playhead
-            </button>
-            <div className="seq-tools seq-marks" role="group" aria-label="Timeline marks">
-              <button
-                disabled={!!busy}
-                title="Mark the timeline In at the playhead (I)"
-                onClick={() => markTimeline("in")}
-              >
-                Mark in
-              </button>
-              <button
-                disabled={!!busy}
-                title="Mark the timeline Out at the playhead (O)"
-                onClick={() => markTimeline("out")}
-              >
-                Mark out
-              </button>
-              <button
-                disabled={!!busy || !clip}
-                title="Mark the selected clip's span (X)"
-                onClick={() => clip && commit((s) => markClip(s, clip.id))}
-              >
-                Mark clip
-              </button>
-              <button
-                disabled={
-                  !!busy || (sequence.markIn === undefined && sequence.markOut === undefined)
-                }
-                title="Clear the timeline In and Out (Alt+X)"
-                onClick={() => clearMarks(false)}
-              >
-                Clear marks
-              </button>
-              <button
-                disabled={!!busy || sequence.markIn === undefined || sequence.markOut === undefined}
-                title="Remove the marked range on unlocked tracks, leaving a gap (;)"
-                onClick={() => liftOrExtract(false)}
-              >
-                Lift
-              </button>
-              <button
-                disabled={!!busy || sequence.markIn === undefined || sequence.markOut === undefined}
-                title="Remove the marked range on unlocked tracks and close the gap (')"
-                onClick={() => liftOrExtract(true)}
-              >
-                Extract
-              </button>
-            </div>
-          </div>
-          <label>
-            Zoom{" "}
-            <input
-              aria-label="Timeline zoom"
-              type="range"
-              min={15}
-              max={100}
-              value={zoom}
-              onChange={(e) => setZoom(Number(e.target.value))}
-            />
-          </label>
-        </div>
-        <div className="seq-timeline-scroll">
-          <div className="seq-ruler" style={{ width: width + 140 }}>
-            <span className="seq-track-label">TIMELINE</span>
-            <div style={{ width }}>
-              {Array.from({ length: Math.ceil(timelineSeconds / 5) }, (_, i) => (
-                <button
-                  disabled={!!busy}
-                  key={i}
-                  style={{ left: i * 5 * zoom }}
-                  onClick={() =>
-                    seek(Math.min(i * 5 * sequence.fps, Math.max(0, totalFrames(sequence) - 1)))
-                  }
-                >
-                  {i * 5}s
-                </button>
-              ))}
-              {(sequence.markIn !== undefined || sequence.markOut !== undefined) && (
-                <i
-                  className={`seq-mark-range ${sequence.markIn === undefined ? "out-only" : sequence.markOut === undefined ? "in-only" : ""}`}
-                  aria-hidden="true"
-                  title={`Timeline ${sequence.markIn !== undefined ? `In ${timecode(sequence.markIn, sequence.fps)}` : ""}${sequence.markIn !== undefined && sequence.markOut !== undefined ? " · " : ""}${sequence.markOut !== undefined ? `Out ${timecode(sequence.markOut, sequence.fps)}` : ""}`}
-                  style={{
-                    left: ((sequence.markIn ?? sequence.markOut)! / sequence.fps) * zoom,
-                    width:
-                      sequence.markIn !== undefined && sequence.markOut !== undefined
-                        ? ((sequence.markOut - sequence.markIn + 1) / sequence.fps) * zoom
-                        : 2,
-                  }}
-                />
-              )}
-              {sortMarkers(sequence.markers ?? []).map((m) => {
-                const label = `${m.name || "Marker"} · ${markerColor(m.color).label} · ${timecode(m.frame, sequence.fps)}${m.duration ? `–${timecode(m.frame + m.duration - 1, sequence.fps)}` : ""}`;
-                return (
-                  <Fragment key={m.id}>
-                    {!!m.duration && (
-                      <i
-                        className="seq-marker-span"
-                        aria-hidden="true"
-                        style={{
-                          left: (m.frame / sequence.fps) * zoom,
-                          width: (m.duration / sequence.fps) * zoom,
-                          ["--marker" as string]: markerColor(m.color).hex,
-                        }}
-                      />
-                    )}
-                    <button
-                      type="button"
-                      className="seq-markerflag"
-                      style={{
-                        left: (m.frame / sequence.fps) * zoom,
-                        ["--marker" as string]: markerColor(m.color).hex,
-                      }}
-                      title={`${label}${m.comment ? `\n${m.comment}` : ""}`}
-                      aria-label={`Marker ${label}`}
-                      onClick={() => {
-                        seek(m.frame);
-                        openMarkers(m.id);
-                      }}
-                    />
-                  </Fragment>
-                );
-              })}
-              {sortNotes(sequence.notes ?? []).map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  className={`seq-notepin ${n.done ? "done" : ""}`}
-                  style={{ left: (n.frame / sequence.fps) * zoom }}
-                  title={`${timecode(n.frame, sequence.fps)} · ${n.text.trim() || "Empty note"}`}
-                  aria-label={`Note at ${timecode(n.frame, sequence.fps)}: ${n.text.trim() || "empty"}`}
-                  onClick={() => {
-                    seek(n.frame);
-                    openNote(n.id);
-                  }}
-                />
-              ))}
-            </div>
-          </div>
-          {[...sequence.tracks.slice(0, 3).reverse(), ...sequence.tracks.slice(3)].map((t) => (
-            <div key={t.id} className="seq-track" style={{ width: width + 140 }}>
-              <div
-                className={`seq-track-label ${!t.muted && !trackHeard(sequence, t.id) ? "silenced" : ""}`}
-                title={
-                  !t.muted && !trackHeard(sequence, t.id)
-                    ? "Silent while another track is soloed"
-                    : undefined
-                }
-              >
-                <strong>
-                  {t.id}
-                  {t.solo && <span className="seq-solo-badge">S</span>}
-                </strong>
-                <div>
-                  <button
-                    disabled={!!busy}
-                    aria-label={`${t.locked ? "Unlock" : "Lock"} ${t.id}`}
-                    aria-pressed={t.locked}
-                    onClick={() =>
-                      commit((s) => ({
-                        ...s,
-                        tracks: s.tracks.map((x) =>
-                          x.id === t.id ? { ...x, locked: !x.locked } : x,
-                        ),
-                      }))
-                    }
-                  >
-                    {t.locked ? "🔒" : "Lock"}
-                  </button>
-                  <button
-                    disabled={!!busy}
-                    aria-label={`Mute ${t.id}`}
-                    aria-pressed={t.muted}
-                    onClick={() =>
-                      commit((s) => ({
-                        ...s,
-                        tracks: s.tracks.map((x) =>
-                          x.id === t.id ? { ...x, muted: !x.muted } : x,
-                        ),
-                      }))
-                    }
-                  >
-                    M
-                  </button>
-                  {videoTrack(t.id) && (
-                    <button
-                      disabled={!!busy}
-                      aria-label={`Hide ${t.id}`}
-                      aria-pressed={t.hidden}
-                      onClick={() =>
-                        commit((s) => ({
-                          ...s,
-                          tracks: s.tracks.map((x) =>
-                            x.id === t.id ? { ...x, hidden: !x.hidden } : x,
-                          ),
-                        }))
-                      }
-                    >
-                      H
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div
-                className={`seq-lane ${videoTrack(t.id) ? "video" : "audio"} ${t.locked ? "locked" : ""}`}
-                style={{ width, backgroundSize: `${zoom * 5}px 100%` }}
-                onDragOver={(e) => {
-                  if (!t.locked && !busy) e.preventDefault();
-                }}
-                onDrop={(e) => drop(e, t.id)}
-                onClick={(e) => {
-                  if (e.target === e.currentTarget && !busy)
-                    seek(
-                      Math.min(
-                        Math.round(
-                          ((e.clientX - e.currentTarget.getBoundingClientRect().left) / zoom) *
-                            sequence.fps,
-                        ),
-                        Math.max(0, totalFrames(sequence) - 1),
-                      ),
-                    );
-                }}
-              >
-                {sequence.items
-                  .filter((c) => c.track === t.id)
-                  .sort((a, b) => a.start - b.start)
-                  .map((c) => (
-                    <button
-                      key={c.id}
-                      className={`seq-clip ${selected === c.id ? "selected" : also.includes(c.id) ? "also" : ""} ${c.title ? "title" : !files.has(c.assetId) ? "missing" : ""}`}
-                      style={{
-                        left: (c.start / sequence.fps) * zoom,
-                        width: Math.max(5, (c.frames / sequence.fps) * zoom),
-                      }}
-                      disabled={!!busy}
-                      draggable={!busy && !t.locked && tool === "select"}
-                      data-tool={tool}
-                      onPointerDown={
-                        tool === "slip" || tool === "slide"
-                          ? (e) => startTrim(e, c, tool)
-                          : undefined
-                      }
-                      onPointerMove={moveTrim}
-                      onPointerUp={endTrim}
-                      onPointerCancel={endTrim}
-                      onDragStart={(e) =>
-                        gesture.current
-                          ? e.preventDefault()
-                          : e.dataTransfer.setData(
-                              "application/x-reelcraft",
-                              JSON.stringify({
-                                item: c.id,
-                                offset:
-                                  ((e.clientX - e.currentTarget.getBoundingClientRect().left) /
-                                    zoom) *
-                                  sequence.fps,
-                              }),
-                            )
-                      }
-                      onClick={(e) => pick(c, e.shiftKey || e.metaKey || e.ctrlKey)}
-                      aria-pressed={selection.includes(c.id)}
-                      title={`${assetOf(sequence, c).name} · ${c.frames} frames`}
-                    >
-                      <span>{assetOf(sequence, c).name}</span>
-                      <Waveform asset={assetOf(sequence, c)} item={c} fps={sequence.fps} />
-                      {!t.locked &&
-                        (tool === "select" || tool === "ripple" || tool === "roll") &&
-                        (["in", "out"] as const).map((side) => (
-                          <i
-                            key={side}
-                            className={`seq-trim-handle ${side} ${tool}`}
-                            aria-hidden="true"
-                            title={
-                              tool === "roll"
-                                ? "Drag to roll this edit point"
-                                : `Drag to ${tool === "ripple" ? "ripple-trim" : "trim"} the ${side === "in" ? "start" : "end"}`
-                            }
-                            onPointerDown={(e) =>
-                              startTrim(e, c, tool === "select" ? "trim" : tool, side)
-                            }
-                          />
-                        ))}
-                      {cutPreview?.itemId === c.id &&
-                        cutPreview.ranges.map(([a, b]) => (
-                          <i
-                            key={`${a}-${b}`}
-                            className="seq-cutmark"
-                            aria-hidden="true"
-                            style={{
-                              left: ((a - c.start) / sequence.fps) * zoom,
-                              width: Math.max(2, ((b - a) / sequence.fps) * zoom),
-                            }}
-                          />
-                        ))}
-                      {keyOffsets(c).map((f) => (
-                        <i
-                          key={f}
-                          className="seq-keymark"
-                          aria-hidden="true"
-                          style={{
-                            // Inset so markers on the first/last frame stay visible.
-                            left: Math.min(
-                              Math.max(4, (f / sequence.fps) * zoom),
-                              (c.frames / sequence.fps) * zoom - 6,
-                            ),
-                          }}
-                        />
-                      ))}
-                      {!!transitionFrames(sequence, c) && (
-                        <i
-                          className="seq-crossfade"
-                          title={transitionLabel(c.transition?.kind, c.transition?.edge)}
-                          style={{ width: (transitionFrames(sequence, c) / sequence.fps) * zoom }}
-                        />
-                      )}
-                    </button>
-                  ))}
-                <div className="seq-playhead" style={{ left: (frame / sequence.fps) * zoom }} />
-              </div>
-            </div>
-          ))}
-        </div>
-        {trimHud && (
-          <div
-            className="seq-trim-hud"
-            role="status"
-            style={{ left: trimHud.x + 14, top: trimHud.y - 36 }}
-          >
-            {trimHud.text}
-          </div>
-        )}
-        <footer className="seq-footer">
-          <span>Local editing · 3-minute sequence limit · {sequence.items.length}/200 clips</span>
-          <span>
-            Autosave keeps edits{keepMedia ? " and media (in this browser)" : ""} · Sampled
-            waveforms
-          </span>
-        </footer>
-      </section>
     </div>
   );
 }
