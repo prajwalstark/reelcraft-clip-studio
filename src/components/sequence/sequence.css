@@ -12,8 +12,11 @@
     ui-sans-serif,
     system-ui,
     sans-serif;
-  min-height: 100%;
-  padding: 20px 24px 12px;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .sequence-studio * {
   box-sizing: border-box;
@@ -109,12 +112,6 @@
   color: #17200d;
   font-weight: 650;
 }
-.seq-workspace {
-  display: grid;
-  grid-template-columns: 240px minmax(300px, 1fr) 260px;
-  gap: 12px;
-  align-items: start;
-}
 .seq-bin,
 .seq-monitor,
 .seq-inspector {
@@ -143,7 +140,8 @@
   padding: 0 12px;
 }
 .seq-assets {
-  max-height: 240px;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 8px;
 }
@@ -231,7 +229,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 340px;
+  flex: 1;
+  min-height: 120px;
+  overflow: hidden;
 }
 .seq-screen canvas {
   display: block;
@@ -261,7 +261,7 @@
   margin: 0 12px 16px;
 }
 .seq-inspector {
-  max-height: 530px;
+  height: 100%;
   overflow: auto;
   padding-bottom: 12px;
 }
@@ -335,12 +335,15 @@
   background: var(--sq-panel);
   border: 1px solid var(--sq-line);
   border-radius: 10px;
-  margin-top: 16px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 .seq-timeline-toolbar {
-  padding: 10px;
-  flex-wrap: wrap;
+  padding: 6px 8px;
+  flex-wrap: nowrap;
+  border-bottom: 1px solid var(--sq-line);
 }
 .seq-timeline-toolbar button {
   font-size: 11px;
@@ -354,7 +357,8 @@
 }
 .seq-timeline-scroll {
   overflow: auto;
-  max-height: 450px;
+  flex: 1;
+  min-height: 0;
 }
 .seq-ruler,
 .seq-track {
@@ -495,57 +499,6 @@
   padding: 10px;
   flex-wrap: wrap;
 }
-@media (min-width: 1600px) {
-  .seq-screen {
-    height: 420px;
-  }
-  .seq-workspace {
-    grid-template-columns: 270px minmax(400px, 1fr) 290px;
-  }
-}
-@media (max-width: 1100px) {
-  .seq-workspace {
-    grid-template-columns: 200px minmax(250px, 1fr);
-  }
-  .seq-inspector {
-    grid-column: 1/-1;
-    max-height: none;
-    display: block;
-  }
-  .seq-screen {
-    height: 300px;
-  }
-}
-@media (max-width: 650px) {
-  .sequence-studio {
-    padding: 12px;
-  }
-  .seq-workspace {
-    display: flex;
-    flex-direction: column;
-  }
-  .seq-bin,
-  .seq-monitor,
-  .seq-inspector {
-    width: 100%;
-  }
-  .seq-assets {
-    max-height: 180px;
-  }
-  .seq-source {
-    display: none;
-  }
-  .seq-screen {
-    height: 260px;
-  }
-  .seq-transport {
-    font-size: 11px;
-  }
-  .seq-transport .seq-subtle {
-    display: none;
-  }
-}
-
 .seq-enhancer {
   border-top: 1px solid var(--sq-line) !important;
   padding-top: 8px !important;
@@ -1899,4 +1852,390 @@
 }
 .seq-dialog.seq-edl label.seq-field select {
   width: 100%;
+}
+
+/* ---------- Workspace layout: one screen, resizable panes (wide) or tabs (narrow) ---------- */
+.seq-topbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--sq-line);
+  background: #12151c;
+  flex-shrink: 0;
+}
+.seq-appname {
+  margin: 0 6px 0 2px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+.seq-appname span {
+  margin-left: 4px;
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: var(--sq-muted);
+  border: 1px solid var(--sq-line);
+  border-radius: 4px;
+  padding: 2px 4px;
+  vertical-align: middle;
+}
+.sequence-studio .seq-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: transparent;
+  border-color: transparent;
+}
+.sequence-studio .seq-menu-trigger[data-state="open"] {
+  background: #333b4c;
+}
+.seq-projname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sq-muted);
+  font-size: 12px;
+  padding-left: 10px;
+  margin-left: 2px;
+  border-left: 1px solid var(--sq-line);
+}
+.seq-topbar-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.sequence-studio .seq-topbar-end > button,
+.sequence-studio .seq-topbar-end > select {
+  padding: 4px 9px;
+}
+/* The menus render outside the studio, so they carry their own look. */
+.seq-menu {
+  min-width: 220px;
+  font-size: 12px;
+}
+.sequence-studio > .seq-status,
+.sequence-studio > .seq-notice,
+.sequence-studio > .seq-error {
+  margin: 6px 8px 0;
+  padding: 6px 10px;
+  flex-shrink: 0;
+}
+.seq-main {
+  flex: 1;
+  min-height: 0;
+  padding: 6px;
+}
+.seq-pane {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sequence-studio fieldset.seq-pane:disabled {
+  opacity: 0.6;
+}
+.seq-bin,
+.seq-source-pane,
+.seq-monitor {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.seq-bin > .seq-subtle {
+  margin: 6px 0;
+}
+/* With media in the bin the hint goes, and the keep-media setting sits under the list. */
+.seq-bin:has(.seq-asset) > p.seq-subtle {
+  display: none;
+}
+.seq-bin > .seq-keep {
+  order: 2;
+  margin: 0;
+  padding: 6px 12px;
+  border-top: 1px solid var(--sq-line);
+  flex-shrink: 0;
+}
+.seq-source-pane {
+  background: var(--sq-panel);
+  border: 1px solid var(--sq-line);
+  border-radius: 10px;
+  overflow: auto;
+}
+.seq-source-pane .seq-source {
+  border-top: 0;
+}
+.seq-monitor .seq-transport {
+  padding: 6px 12px;
+}
+.seq-monitor > input[type="range"] {
+  margin-bottom: 10px;
+}
+/* Resize handles: a thin line that lights up on hover, drag and focus. */
+.seq-splitter {
+  position: relative;
+  flex: 0 0 6px;
+  outline: none;
+}
+.seq-splitter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+.seq-splitter[aria-orientation="vertical"]::after {
+  width: 2px;
+}
+.seq-splitter[aria-orientation="horizontal"]::after {
+  height: 2px;
+}
+.seq-splitter:hover::after,
+.seq-splitter[data-separator="active"]::after {
+  background: #647389;
+}
+.seq-splitter:focus-visible::after {
+  background: var(--sq-accent);
+}
+/* The dock: the inspector or one panel, with a rail of buttons to switch. */
+.seq-dock {
+  height: 100%;
+  display: flex;
+  gap: 6px;
+}
+.seq-dock-body {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  container-type: inline-size;
+}
+.seq-dock-panel {
+  overflow: auto;
+  background: var(--sq-panel);
+  border: 1px solid var(--sq-line);
+  border-radius: 10px;
+}
+.seq-dock-panel .seq-autocap {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+@container (max-width: 560px) {
+  .seq-autocap-grid,
+  .seq-loud-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 300px) {
+  .seq-autocap-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .seq-autocap-check {
+    grid-column: auto;
+  }
+}
+.seq-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 58px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 4px 0;
+  background: var(--sq-panel);
+  border: 1px solid var(--sq-line);
+  border-radius: 10px;
+}
+.sequence-studio .seq-rail button,
+.sequence-studio .seq-tabs button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sq-muted);
+  font-size: 9.5px;
+  line-height: 1.2;
+}
+.sequence-studio .seq-rail button {
+  margin: 0 4px;
+}
+.sequence-studio .seq-rail button span,
+.sequence-studio .seq-tabs button span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sequence-studio .seq-rail button[aria-pressed="true"],
+.sequence-studio .seq-tabs button[aria-pressed="true"] {
+  color: var(--sq-accent);
+  background: #293321;
+}
+.seq-rail small,
+.seq-tabs small {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: #3a4252;
+  color: var(--sq-text);
+  font-size: 8.5px;
+  line-height: 14px;
+  text-align: center;
+  max-width: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Timeline toolbar: one row, icon buttons, scrolls sideways if the window is narrow. */
+.seq-timeline-toolbar > .seq-actions > * {
+  flex-shrink: 0;
+}
+.seq-timeline-toolbar > .seq-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.sequence-studio .seq-timeline-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  min-height: 28px;
+}
+.sequence-studio .seq-timeline-toolbar .seq-tools button {
+  padding: 4px 8px;
+}
+.seq-tb-sep {
+  flex: 0 0 1px;
+  align-self: stretch;
+  margin: 2px 4px;
+  background: var(--sq-line);
+}
+.seq-timeline-toolbar label.seq-zoom {
+  flex-shrink: 0;
+  gap: 6px;
+}
+.seq-zoom input {
+  width: 110px;
+}
+.seq-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.seq-footer {
+  padding: 4px 10px;
+  border-top: 1px solid var(--sq-line);
+  flex-shrink: 0;
+}
+/* ---------- Narrow screens: the monitor on top, then tabs ---------- */
+.sequence-studio.is-compact .seq-topbar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.sequence-studio.is-compact .seq-projname {
+  flex: 1;
+}
+.sequence-studio.is-compact .seq-topbar-end {
+  width: 100%;
+  margin-left: 0;
+}
+.sequence-studio.is-compact .seq-topbar-end > select {
+  min-width: 0;
+  flex: 1;
+}
+.seq-compact {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+}
+.seq-compact-monitor {
+  flex: 0 0 auto;
+  height: clamp(200px, 36vh, 360px);
+}
+.is-compact .seq-monitor > .seq-panel-heading {
+  min-height: 0;
+  padding: 4px 8px;
+}
+.is-compact .seq-monitor .seq-transport {
+  padding: 4px 8px;
+}
+.is-compact .seq-monitor > input[type="range"] {
+  margin-bottom: 6px;
+}
+.is-compact .seq-zoom input {
+  width: 72px;
+}
+.is-compact .seq-timeline-toolbar {
+  gap: 4px;
+}
+.seq-compact-monitor .seq-monitor {
+  height: 100%;
+}
+.seq-tabs {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--sq-panel);
+  border: 1px solid var(--sq-line);
+  border-radius: 10px;
+  padding: 3px;
+}
+.sequence-studio .seq-tabs button {
+  flex: 0 0 auto;
+  min-width: 62px;
+  padding: 5px 6px;
+}
+.seq-compact-body {
+  flex: 1;
+  min-height: 0;
+  container-type: inline-size;
+}
+.seq-view {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+.seq-view[hidden] {
+  display: none;
+}
+.seq-view > .seq-bin,
+.seq-view > .seq-inspector,
+.seq-view > .seq-source-pane {
+  min-height: 100%;
+  height: auto;
+}
+.is-compact .seq-timeline-scroll {
+  min-height: 200px;
+}
+/* Panes hidden by the dock or the tabs stay hidden whatever their display. */
+.sequence-studio [hidden] {
+  display: none !important;
 }

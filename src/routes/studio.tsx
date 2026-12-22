@@ -72,7 +72,7 @@ function Studio() {
       </nav>
       <div className="min-h-0 flex-1 overflow-auto">
         {sequenceOpened && (
-          <div hidden={workspace !== "sequence"}>
+          <div hidden={workspace !== "sequence"} className="h-full">
             <Suspense fallback={<p className="p-8">Loading Sequence Studio…</p>}>
               <SequenceStudio active={workspace === "sequence"} />
             </Suspense>
