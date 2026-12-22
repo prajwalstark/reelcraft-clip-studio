@@ -413,6 +413,19 @@ Verified in Chromium with two 20 s test-pattern clips on V1 and an 8 s tone on A
 
 Unit tests cover the speed sequence (doubling, the limit, switching direction, from slow motion), when sound is heard, the readouts, the time-to-frame mapping both ways (stopping at either end, and the frame shown first going backward), reversing samples, and edit points across tracks.
 
+
+### Smooth playback of 4K and long-GOP footage
+
+While the program monitor plays, each clip keeps a decoder running forward through its file, so every frame is decoded once. Paused, scrubbing and frame steps still jump straight to the exact frame. Before, every frame shown during playback was fetched on its own, seeking back to the previous keyframe and decoding forward from there. With 4K phone or camera footage, where keyframes can be seconds apart, that meant decoding dozens of frames for each one shown, and playback stuttered.
+
+- **Slow computers:** if the computer decodes more slowly than real time, the monitor shows the newest frame it has, at the rate it can. Once it falls 2 s behind it jumps back to the playhead, and when paused it always shows the exact frame.
+- **Jumps:** a jump of more than 2 s ahead, or any step back (including backward shuttle), starts the clip's decoder afresh at the new point.
+
+Measured in production builds in Chromium (software decoding on 4 CPUs, the 360p monitor):
+- 12 s of 720p H.264 with a keyframe every 4 s: 10.2 frames shown per second before, 29.8 after.
+- The same at 3840×2160: 3.2 before, 11.3 after, limited by software decoding. Computers that decode in hardware should reach the full frame rate.
+- Short-GOP and small files: 29.8 before and after.
+
 ## Markers in Sequence Studio
 
 Markers label the structure of an edit (chapters, beats, music hits, sections to rework) with a name, a colour and, if you want, a length. Notes are review to-dos you tick off; markers stay.

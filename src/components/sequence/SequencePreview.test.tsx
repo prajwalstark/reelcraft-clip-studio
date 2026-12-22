@@ -4,7 +4,10 @@ const media = vi.hoisted(() => ({
   draw: vi.fn(async (_canvas: HTMLCanvasElement, _frame: number) => {}),
   audio: vi.fn(async () => null),
   dispose: vi.fn(),
+  endLive: vi.fn(),
   sessions: vi.fn(),
+  /** Whether the session was decoding forward (playing) at each draw. */
+  liveAtDraw: [] as boolean[],
 }));
 vi.mock("@/lib/sequence/media", () => ({
   bounded: (p: Promise<unknown>) => p,
@@ -12,9 +15,14 @@ vi.mock("@/lib/sequence/media", () => ({
     constructor(...args: unknown[]) {
       media.sessions(...args);
     }
-    draw = media.draw;
+    live = false;
+    draw = (canvas: HTMLCanvasElement, frame: number) => {
+      media.liveAtDraw.push(this.live);
+      return media.draw(canvas, frame);
+    };
     audio = media.audio;
     dispose = media.dispose;
+    endLive = media.endLive;
   },
 }));
 import { SequencePreview } from "./SequencePreview";
@@ -120,6 +128,30 @@ describe("preview performance regressions", () => {
     await tick();
     await tick();
     expect(media.draw).toHaveBeenCalledTimes(count);
+  });
+  it("decodes forward while playing, and redraws the exact frame on pause", async () => {
+    media.liveAtDraw.length = 0;
+    const props = {
+      sequence: sequence(),
+      files: new Map(),
+      frame: 0,
+      onFrame: vi.fn(),
+      disabled: false,
+      seekVersion: 0,
+    };
+    const view = render(<SequencePreview {...props} />);
+    await tick();
+    expect(media.liveAtDraw).toEqual([false]);
+    await act(async () => fireEvent.click(screen.getByText("▶ Play")));
+    view.rerender(<SequencePreview {...props} frame={5} />);
+    await tick();
+    expect(media.liveAtDraw).toEqual([false, true]);
+    fireEvent.click(screen.getByText("Pause"));
+    expect(media.endLive).toHaveBeenCalled();
+    await tick();
+    // The same frame again, now seeking exactly rather than from the forward decoder.
+    expect(media.liveAtDraw).toEqual([false, true, false]);
+    expect(media.draw.mock.calls.at(-1)![1]).toBe(5);
   });
   it("reuses prepared audio after pause and seek, invalidating it after edits", async () => {
     const s = sequence(),

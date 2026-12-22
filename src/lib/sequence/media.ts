@@ -283,12 +283,29 @@ function canvasBlur() {
   }
   return filterBlur;
 }
+/** How far ahead (seconds) playback may jump and still decode forward rather than seek. */
+const LIVE_JUMP = 2;
 export class MediaSession {
   private inputs = new Map<string, Input>();
   private pictures = new Map<string, ImageBitmap>();
   private sinks = new Map<string, CanvasSink>();
   private iterators = new Map<string, AsyncGenerator<WrappedCanvas | null, void, unknown>>();
   private closed = false;
+  /**
+   * Set while the preview plays: each clip then keeps a decoder running forward from where it
+   * started, instead of seeking back to a keyframe and decoding up to every frame shown (which,
+   * for 4K or long-GOP files, can't keep up). Scrubbing and stepping still seek.
+   */
+  live = false;
+  private liveDecoders = new Map<
+    string,
+    {
+      asset: string;
+      it: AsyncGenerator<WrappedCanvas, void, unknown>;
+      current: WrappedCanvas;
+    }
+  >();
+  private liveUsed = new Set<string>();
   private enhancer: FrameEnhancer | undefined;
   /** Scratch layer for grading one clip before compositing it. */
   private layer: HTMLCanvasElement | undefined;
@@ -319,6 +336,8 @@ export class MediaSession {
     for (const input of this.inputs.values()) input.dispose();
     for (const b of this.pictures.values()) b.close();
     for (const it of this.iterators.values()) void it.return().catch(() => {});
+    for (const d of this.liveDecoders.values()) void d.it.return().catch(() => {});
+    this.liveDecoders.clear();
     this.inputs.clear();
     this.pictures.clear();
     this.sinks.clear();
@@ -341,6 +360,9 @@ export class MediaSession {
   }
   async draw(canvas: HTMLCanvasElement, frame: number, sequential = false) {
     this.signal.throwIfAborted();
+    // Decoders of clips the last frame didn't show are done with.
+    if (this.live) this.endLive(this.liveUsed);
+    this.liveUsed = new Set();
     const s = this.s; // Keep one immutable edit snapshot throughout this asynchronous draw.
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas is unavailable.");
@@ -377,7 +399,10 @@ export class MediaSession {
         }
         image = b;
       } else {
-        const key = sequential ? c.id : a.id;
+        const time = a.origin + c.sourceIn + (frame - c.start) / s.fps;
+        // Playing in the preview: each clip has its own decoder running forward.
+        const live = this.live && !sequential;
+        const key = sequential ? c.id : live ? `live:${c.id}` : a.id;
         let sink = this.sinks.get(key);
         if (!sink) {
           const track = await bounded(this.input(a).getPrimaryVideoTrack(), this.signal);
@@ -402,11 +427,8 @@ export class MediaSession {
           }
           const next = await bounded(it.next(), this.signal);
           wrapped = next.done ? null : next.value;
-        } else
-          wrapped = await bounded(
-            sink.getCanvas(a.origin + c.sourceIn + (frame - c.start) / s.fps),
-            this.signal,
-          );
+        } else if (live) wrapped = await this.liveCanvas(c, a, sink, time);
+        else wrapped = await bounded(sink.getCanvas(time), this.signal);
         if (!wrapped) throw new Error(`No decoded frame in ${a.name} at the requested time.`);
         image = wrapped.canvas;
       }
@@ -616,6 +638,53 @@ export class MediaSession {
     lctx.clearRect(0, 0, lw, lh);
     lctx.drawImage(scratch, 0, 0, sw, sh, 0, 0, lw, lh);
     lctx.restore();
+  }
+  /**
+   * The clip's frame at `time` (seconds in its file), or the newest one decoded on the way there,
+   * from its forward decoder: advanced past the frames in between, or started afresh when
+   * playback went back or jumped ahead.
+   */
+  private async liveCanvas(c: Item, a: Asset, sink: CanvasSink, time: number) {
+    this.liveUsed.add(c.id);
+    let d = this.liveDecoders.get(c.id);
+    if (
+      d &&
+      (d.asset !== a.id ||
+        time < d.current.timestamp - 0.001 ||
+        time > d.current.timestamp + LIVE_JUMP)
+    ) {
+      void d.it.return().catch(() => {});
+      this.liveDecoders.delete(c.id);
+      d = undefined;
+    }
+    if (!d) {
+      const it = sink.canvases(time);
+      const first = await bounded(it.next(), this.signal);
+      if (first.done) return null;
+      d = { asset: a.id, it, current: first.value };
+      this.liveDecoders.set(c.id, d);
+    }
+    // Catch up to the playhead, but within about a frame's time: a computer that decodes slower
+    // than real time then shows frames at the rate it can (seeking again once 2 s behind)
+    // instead of decoding ever longer stretches between pictures.
+    const budget = performance.now() + 1000 / this.s.fps;
+    while (d.current.timestamp + d.current.duration <= time + 0.0005) {
+      if (performance.now() > budget) break;
+      const next = await bounded(d.it.next(), this.signal);
+      // Past the file's last frame: keep showing it.
+      if (next.done) break;
+      d.current = next.value;
+    }
+    return d.current;
+  }
+  /** Stop the forward decoders (playback stopped), or those of clips no longer on screen. */
+  endLive(keep: ReadonlySet<string> = new Set()) {
+    for (const [id, d] of this.liveDecoders)
+      if (!keep.has(id)) {
+        void d.it.return().catch(() => {});
+        this.liveDecoders.delete(id);
+        this.sinks.delete(`live:${id}`);
+      }
   }
   /** After a clip's last frame in a sequential (export) pass, release its decoder. */
   private async finishClip(c: Item, frame: number, sequential: boolean) {
