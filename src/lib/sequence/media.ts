@@ -8,6 +8,7 @@ import {
   Input,
   BlobSource,
   CanvasSink,
+  VideoSampleSink,
   AudioBufferSink,
   CanvasSource,
   AudioBufferSource,
@@ -19,7 +20,7 @@ import {
   canEncodeVideo,
   canEncodeAudio,
 } from "mediabunny";
-import type { WrappedCanvas, WrappedAudioBuffer } from "mediabunny";
+import type { WrappedCanvas, WrappedAudioBuffer, VideoSample } from "mediabunny";
 import {
   type Asset,
   type Sequence,
@@ -316,8 +317,12 @@ export class MediaSession {
     string,
     {
       asset: string;
-      it: AsyncGenerator<WrappedCanvas, void, unknown>;
-      current: WrappedCanvas;
+      it: AsyncGenerator<VideoSample, void, unknown>;
+      /** The newest decoded frame, still open. */
+      current: VideoSample;
+      /** That frame drawn at the monitor's size, and its timestamp (NaN before the first). */
+      picture: HTMLCanvasElement;
+      drawn: number;
     }
   >();
   private liveUsed = new Set<string>();
@@ -351,8 +356,7 @@ export class MediaSession {
     for (const input of this.inputs.values()) input.dispose();
     for (const b of this.pictures.values()) b.close();
     for (const it of this.iterators.values()) void it.return().catch(() => {});
-    for (const d of this.liveDecoders.values()) void d.it.return().catch(() => {});
-    this.liveDecoders.clear();
+    this.endLive();
     this.inputs.clear();
     this.pictures.clear();
     this.sinks.clear();
@@ -415,38 +419,43 @@ export class MediaSession {
         image = b;
       } else {
         const time = a.origin + c.sourceIn + (frame - c.start) / s.fps;
-        // Playing in the preview: each clip has its own decoder running forward.
-        const live = this.live && !sequential;
-        const key = sequential ? c.id : live ? `live:${c.id}` : a.id;
-        let sink = this.sinks.get(key);
-        if (!sink) {
-          const track = await bounded(this.input(a).getPrimaryVideoTrack(), this.signal);
-          if (!track || !(await bounded(track.canDecode(), this.signal)))
-            throw new Error(`Cannot decode ${a.name}.`);
-          sink = new CanvasSink(track, {
-            poolSize: 1,
-            width: Math.min(a.width, Math.max(canvas.width, canvas.height) * (sequential ? 2 : 1)),
-          });
-          this.sinks.set(key, sink);
-        }
-        let wrapped: WrappedCanvas | null | undefined;
-        if (sequential) {
-          let it = this.iterators.get(c.id);
-          if (!it) {
-            const times = this.plan
-              ? this.plan
-                  .filter((f) => f >= c.start && f < end(c))
-                  .map((f) => a.origin + c.sourceIn + (f - c.start) / s.fps)
-              : Array.from({ length: c.frames }, (_, i) => a.origin + c.sourceIn + i / s.fps);
-            it = sink.canvasesAtTimestamps(times);
-            this.iterators.set(c.id, it);
+        if (this.live && !sequential) {
+          // Playing in the preview: each clip has its own decoder running forward.
+          image = await this.liveFrame(c, a, time, Math.max(canvas.width, canvas.height));
+        } else {
+          const key = sequential ? c.id : a.id;
+          let sink = this.sinks.get(key);
+          if (!sink) {
+            const track = await bounded(this.input(a).getPrimaryVideoTrack(), this.signal);
+            if (!track || !(await bounded(track.canDecode(), this.signal)))
+              throw new Error(`Cannot decode ${a.name}.`);
+            sink = new CanvasSink(track, {
+              poolSize: 1,
+              width: Math.min(
+                a.width,
+                Math.max(canvas.width, canvas.height) * (sequential ? 2 : 1),
+              ),
+            });
+            this.sinks.set(key, sink);
           }
-          const next = await bounded(it.next(), this.signal);
-          wrapped = next.done ? null : next.value;
-        } else if (live) wrapped = await this.liveCanvas(c, a, sink, time);
-        else wrapped = await bounded(sink.getCanvas(time), this.signal);
-        if (!wrapped) throw new Error(`No decoded frame in ${a.name} at the requested time.`);
-        image = wrapped.canvas;
+          let wrapped: WrappedCanvas | null | undefined;
+          if (sequential) {
+            let it = this.iterators.get(c.id);
+            if (!it) {
+              const times = this.plan
+                ? this.plan
+                    .filter((f) => f >= c.start && f < end(c))
+                    .map((f) => a.origin + c.sourceIn + (f - c.start) / s.fps)
+                : Array.from({ length: c.frames }, (_, i) => a.origin + c.sourceIn + i / s.fps);
+              it = sink.canvasesAtTimestamps(times);
+              this.iterators.set(c.id, it);
+            }
+            const next = await bounded(it.next(), this.signal);
+            wrapped = next.done ? null : next.value;
+          } else wrapped = await bounded(sink.getCanvas(time), this.signal);
+          if (!wrapped) throw new Error(`No decoded frame in ${a.name} at the requested time.`);
+          image = wrapped.canvas;
+        }
       }
       this.signal.throwIfAborted();
       const look = lookAt(s, c, frame, canvas.width, canvas.height);
@@ -658,9 +667,11 @@ export class MediaSession {
   /**
    * The clip's frame at `time` (seconds in its file), or the newest one decoded on the way there,
    * from its forward decoder: advanced past the frames in between, or started afresh when
-   * playback went back or jumped ahead.
+   * playback went back or jumped ahead. Only the frame shown is converted to a picture, once and
+   * at the monitor's size (`size` px on the longer side): converting a 4K frame costs far more
+   * than decoding it, so frames skipped to keep up are closed unconverted.
    */
-  private async liveCanvas(c: Item, a: Asset, sink: CanvasSink, time: number) {
+  private async liveFrame(c: Item, a: Asset, time: number, size: number) {
     this.liveUsed.add(c.id);
     let d = this.liveDecoders.get(c.id);
     if (
@@ -669,15 +680,26 @@ export class MediaSession {
         time < d.current.timestamp - 0.001 ||
         time > d.current.timestamp + LIVE_JUMP)
     ) {
-      void d.it.return().catch(() => {});
-      this.liveDecoders.delete(c.id);
+      this.closeLive(c.id);
       d = undefined;
     }
     if (!d) {
-      const it = sink.canvases(time);
-      const first = await bounded(it.next(), this.signal);
-      if (first.done) return null;
-      d = { asset: a.id, it, current: first.value };
+      const track = await bounded(this.input(a).getPrimaryVideoTrack(), this.signal);
+      if (!track || !(await bounded(track.canDecode(), this.signal)))
+        throw new Error(`Cannot decode ${a.name}.`);
+      const it = new VideoSampleSink(track).samples(time);
+      const first = await bounded(it.next(), this.signal).catch((e: unknown) => {
+        void it.return().catch(() => {});
+        throw e;
+      });
+      if (first.done) throw new Error(`No decoded frame in ${a.name} at the requested time.`);
+      d = {
+        asset: a.id,
+        it,
+        current: first.value,
+        picture: document.createElement("canvas"),
+        drawn: NaN,
+      };
       this.liveDecoders.set(c.id, d);
     }
     // Catch up to the playhead, but within about a frame's time: a computer that decodes slower
@@ -689,18 +711,40 @@ export class MediaSession {
       const next = await bounded(d.it.next(), this.signal);
       // Past the file's last frame: keep showing it.
       if (next.done) break;
+      d.current.close();
       d.current = next.value;
     }
-    return d.current;
+    const f = d.current;
+    if (d.drawn !== f.timestamp) {
+      const [rw, rh] =
+        f.rotation % 180 === 0
+          ? [f.squarePixelWidth, f.squarePixelHeight]
+          : [f.squarePixelHeight, f.squarePixelWidth];
+      const k = Math.min(1, size / Math.max(rw, rh));
+      const w = Math.max(1, Math.round(rw * k)),
+        h = Math.max(1, Math.round(rh * k));
+      const p = d.picture;
+      if (p.width !== w || p.height !== h) Object.assign(p, { width: w, height: h });
+      const ctx = p.getContext("2d", { alpha: false });
+      if (!ctx) throw new Error("Canvas is unavailable.");
+      // One pass (rotation and flip applied), not the several halving passes of a still.
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "medium";
+      f.drawWithFit(ctx, { fit: "fill" });
+      d.drawn = f.timestamp;
+    }
+    return d.picture;
+  }
+  private closeLive(id: string) {
+    const d = this.liveDecoders.get(id);
+    if (!d) return;
+    this.liveDecoders.delete(id);
+    d.current.close();
+    void d.it.return().catch(() => {});
   }
   /** Stop the forward decoders (playback stopped), or those of clips no longer on screen. */
   endLive(keep: ReadonlySet<string> = new Set()) {
-    for (const [id, d] of this.liveDecoders)
-      if (!keep.has(id)) {
-        void d.it.return().catch(() => {});
-        this.liveDecoders.delete(id);
-        this.sinks.delete(`live:${id}`);
-      }
+    for (const id of [...this.liveDecoders.keys()]) if (!keep.has(id)) this.closeLive(id);
   }
   /** The last frame of the clip a sequential pass draws. */
   private lastFrame(c: Item) {
