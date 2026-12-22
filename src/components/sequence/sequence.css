@@ -1855,3 +1855,28 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Subtitle files (in the Auto-captions panel) */
+.seq-subfiles {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sq-line);
+}
+.seq-subfiles h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+.seq-subfiles .seq-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.seq-subfiles .seq-field {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.seq-subfiles .seq-autocap-check {
+  grid-column: auto;
+}

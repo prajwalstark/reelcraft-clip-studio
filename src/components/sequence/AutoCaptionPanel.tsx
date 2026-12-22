@@ -16,7 +16,14 @@ import {
   captionsIn,
   runSequenceCaptions,
 } from "@/lib/sequence/autocaptions";
-import type { Files } from "@/lib/sequence/media";
+import { type Files, download } from "@/lib/sequence/media";
+import {
+  importSubtitles,
+  readSubtitleFile,
+  subtitleCues,
+  toSrt,
+  toVtt,
+} from "@/lib/sequence/subtitles";
 import { type Item, type Sequence, type TrackId, end, totalFrames } from "@/lib/sequence/model";
 
 const PRESET_LABEL: Record<CuePreset, string> = {
@@ -87,6 +94,57 @@ export function AutoCaptionPanel({
   const [track, setTrack] = usePref<TrackId>("track", "V3", ["V1", "V2", "V3"]);
   const [scope, setScope] = useState<"all" | "clip">("all");
   const [replace, setReplace] = useState(true);
+  // Subtitle files.
+  const [subScope, setSubScope] = useState<"captions" | "titles">("captions");
+  const [vttWords, setVttWords] = useState(true);
+  const picker = useRef<HTMLInputElement>(null);
+  const cues = subtitleCues(sequence, subScope);
+  const timed = cues.some((c) => c.words?.length);
+  const fileBase = (sequence.name || "Sequence").replace(/[^a-z0-9_-]/gi, "_");
+  const save = (kind: "srt" | "vtt") =>
+    download(
+      new Blob(
+        [
+          kind === "srt"
+            ? toSrt(cues, sequence.fps)
+            : toVtt(cues, sequence.fps, { words: vttWords }),
+        ],
+        { type: kind === "srt" ? "application/x-subrip" : "text/vtt" },
+      ),
+      `${fileBase}-${subScope === "captions" ? "captions" : "titles"}.${kind}`,
+    );
+  const importFile = async (file: File) => {
+    try {
+      if (file.size > 5 * 1024 * 1024)
+        throw new Error("That file is over 5 MB: is it a subtitle file?");
+      const { cues: read, shifted } = readSubtitleFile(await file.text());
+      const opts = { look, track, replace };
+      // Check first (errors are shown), then apply as one undoable step.
+      const r = importSubtitles(getSequence(), read, opts);
+      apply((s) => importSubtitles(s, read, opts).sequence);
+      const unplaced = read.length - r.skipped - r.added;
+      const notes = [
+        r.replaced
+          ? `Replaced ${r.replaced} earlier caption${r.replaced === 1 ? "" : "s"} on ${track}.`
+          : "",
+        shifted
+          ? "The file was timed from 1 hour, so it was moved to the start of the sequence."
+          : "",
+        r.skipped
+          ? `${r.skipped} after the 3-minute limit ${r.skipped === 1 ? "was" : "were"} left out.`
+          : "",
+        unplaced > 0
+          ? `${unplaced} couldn't be placed (overlapped by the next one, or shorter than a frame).`
+          : "",
+      ].filter(Boolean);
+      toast.success(
+        `Imported ${r.added} caption${r.added === 1 ? "" : "s"} from ${file.name} on ${track}.`,
+        notes.length ? { description: notes.join(" ") } : undefined,
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const total = totalFrames(sequence);
   const useClip = scope === "clip" && !!clip;
@@ -239,6 +297,68 @@ export function AutoCaptionPanel({
         <span className="seq-subtle">
           {((stop - start) / sequence.fps).toFixed(1)} s · model downloads once, then runs offline
         </span>
+      </div>
+      <div className="seq-subfiles" role="group" aria-labelledby={`${uid}-subs`}>
+        <h3 id={`${uid}-subs`}>Subtitle files</h3>
+        <div className="seq-actions">
+          <label className="seq-field">
+            Export
+            <select
+              aria-label="Subtitles to export"
+              value={subScope}
+              onChange={(e) => setSubScope(e.target.value === "titles" ? "titles" : "captions")}
+            >
+              <option value="captions">Captions</option>
+              <option value="titles">All titles</option>
+            </select>
+          </label>
+          <button type="button" disabled={!cues.length} onClick={() => save("srt")}>
+            Download .srt
+          </button>
+          <button type="button" disabled={!cues.length} onClick={() => save("vtt")}>
+            Download .vtt
+          </button>
+          <label
+            className="seq-autocap-check"
+            title="Players that support it reveal each word as it's spoken"
+          >
+            <input
+              type="checkbox"
+              checked={vttWords}
+              disabled={!timed}
+              onChange={(e) => setVttWords(e.target.checked)}
+            />
+            Word timings in .vtt
+          </label>
+          <span className="seq-subtle">
+            {cues.length
+              ? `${cues.length} ${subScope === "captions" ? "caption" : "title"}${cues.length === 1 ? "" : "s"}`
+              : subScope === "captions"
+                ? "No captions yet"
+                : "No titles yet"}
+          </span>
+        </div>
+        <div className="seq-actions">
+          <button type="button" disabled={busy || !!locked} onClick={() => picker.current?.click()}>
+            Import .srt / .vtt…
+          </button>
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            accept=".srt,.vtt,text/vtt,application/x-subrip"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void importFile(f);
+            }}
+          />
+          <span className="seq-subtle">
+            Adds them as captions on {track} with the{" "}
+            {CAPTION_LOOKS.find((l) => l.id === look)?.label} look
+            {replace ? ", replacing earlier captions where the file has subtitles" : ""}.
+          </span>
+        </div>
       </div>
       {(busy || job.status === "done" || job.status === "canceled" || job.status === "error") && (
         <div className="seq-autocap-status" aria-live="polite">
