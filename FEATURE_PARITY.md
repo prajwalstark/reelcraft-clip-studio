@@ -275,6 +275,38 @@ Verified in Chromium with two renders of one test pattern — one dim and cool, 
 
 Verified by reading the exported XML back with OpenTimelineIO's Final Cut Pro 7 importer: a project with a 15-frame crossfade, a gap, overlapping overlays, a still image, a muted music bed, a quieter clip and a title came back with every clip, gap and transition at the right timeline frames and source frames (the dissolve centred on the cut with both clips' handles), the files referenced once with escaped names, and the title as a marker. In Chromium, the button downloaded `<project>.xml` and the same read-back matched the timeline. Unit tests check the structure: the transition pattern (`-1` on the joined edges), lanes for overlaps, links between picture and sound, filters, mutes, markers and escaping. Not yet tried in Premiere Pro or Resolve themselves.
 
+## EDL export (CMX 3600)
+
+**Export EDL…** in Sequence Studio's header saves the edit as CMX 3600 edit decision lists, which Premiere Pro, DaVinci Resolve, Avid Media Composer and OpenTimelineIO can read. An EDL holds a single track, so each track is its own `.edl`; choosing several tracks downloads them together as a `.zip`.
+
+- **Tracks:** every track with clips can be chosen. Hidden video tracks and unheard audio tracks are labelled and start unticked.
+- **Events:** each clip is a cut event with source and record timecode (non-drop frame, at 24 or 30 fps). Source timecode counts from the start of the clip's file (browsers can't read a file's own timecode), and stills start from 00:00:00:00. Gaps simply skip record time. Each event names its file (`* FROM CLIP NAME:` and `* SOURCE FILE:`) so the editor can relink it.
+- **Crossfades** become dissolves (`D` with their length in frames), starting where the incoming clip starts, as in Sequence Studio. Wipes, pushes, slides, irises, zooms and dips are listed as dissolves, and the toast says how many.
+- **Overlapping clips on one track:** the clip drawn on top (the later one) is listed where they overlap, and the one underneath resumes after it. A clip completely covered is left out and counted.
+- **Options** (remembered in this browser):
+  - **Video clips' sound with their pictures:** video events carry their own sound (`AA/V`). Untick it, or mute the track, for picture-only (`V`) events. Audio tracks are always `AA`.
+  - **Markers as locators:** timeline markers become Avid-style `* LOC:` lines with their names and colours. Purple becomes magenta, and orange becomes yellow.
+  - **Timecode starts at:** 01:00:00:00 (the broadcast convention, and DaVinci Resolve's default) or 00:00:00:00 (Premiere Pro's default).
+  - **Reel names:** `AX`, with the clip name identifying the media (what Premiere Pro and Resolve expect), or up to 8 characters from each file name, kept unique, for Avid and tape-based systems.
+- **Not carried over** (listed in the toast): titles (download them as subtitle files, or use Export XML), position, scale, rotation and crop changes, opacity, blend modes and keys, grades and effects, fades, volume and audio effects, keyframes, and mixer settings.
+
+Verified in Chromium with two copies of a 20-second test pattern (with sound) on V1 and an 8-second tone on A1, at 30 fps:
+
+- **Setup:** the first clip was trimmed to source 2–7 s, the second crossfaded in over 15 frames, a red marker was placed at 2 s, and a ＋ Title added.
+- **The dialog:** it listed V1 (2 clips) and A1 (1 clip), with the empty tracks disabled.
+- **Both tracks:** this gave `Untitled_sequence-EDL.zip` with `-V1.edl` and `-A1.edl`. The toast listed the 50% volume and the title as not carried over.
+- **V1 only, from zero, with file-name reels:**
+  - `001  PATTERN  AA/V  C        00:00:02:00 00:00:06:15 00:00:00:00 00:00:04:15`
+  - the locator `* LOC: 00:00:02:00 RED     Check this`
+  - the dissolve pair ending in `002  PATTERN  AA/V  D    015 00:00:00:00 00:00:20:00 00:00:04:15 00:00:24:15`
+- **Options and layout:** the options were remembered, Escape closed the dialog, and it fits a 390 px screen.
+- **OpenTimelineIO's CMX 3600 reader:** it read all three files as written:
+  - the first clip from source 2:00 for 135 frames, a 15-frame SMPTE dissolve, then the second clip for 600 frames
+  - `AA/V` as a video track plus audio tracks A1 and A2
+  - the red locator as a red marker
+
+Unit tests cover timecode at 24 and 30 fps, exact event lines, dissolves, flattening overlaps (and fully covered clips), `V` / `AA/V` / `AA` channels, unique reel names, locator placement, one file per track and the list of what isn't carried over.
+
 ## Smart cut
 
 **Smart cut** (Sequence Studio timeline toolbar) cleans up a talking clip the way an editor's first pass would: select a clip with speech and choose **Find cuts**. It transcribes that clip's own audio on this device (the same Whisper models as auto-captions) and measures its loudness, then proposes cuts for:
