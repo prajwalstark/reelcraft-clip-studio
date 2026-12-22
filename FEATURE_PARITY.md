@@ -275,6 +275,23 @@ Verified in Chromium with two renders of one test pattern — one dim and cool, 
 
 Verified by reading the exported XML back with OpenTimelineIO's Final Cut Pro 7 importer: a project with a 15-frame crossfade, a gap, overlapping overlays, a still image, a muted music bed, a quieter clip and a title came back with every clip, gap and transition at the right timeline frames and source frames (the dissolve centred on the cut with both clips' handles), the files referenced once with escaped names, and the title as a marker. In Chromium, the button downloaded `<project>.xml` and the same read-back matched the timeline. Unit tests check the structure: the transition pattern (`-1` on the joined edges), lanes for overlaps, links between picture and sound, filters, mutes, markers and escaping. Not yet tried in Premiere Pro or Resolve themselves.
 
+## OpenTimelineIO export
+
+**More exports → Export OTIO (OpenTimelineIO)** saves the timeline as an `.otio` file, the open interchange format from the Academy Software Foundation. DaVinci Resolve imports it with *File › Import › Timeline*; the OpenTimelineIO tools and plugins take it on to Avid Media Composer, Premiere Pro, Hiero / Nuke Studio, RV and studio pipelines. Put the file next to your media and relink when asked: the browser never sees folders, so each clip points at its file name.
+
+- **Tracks:** V1–V3 bottom to top, then each video track's sound on an audio track of its own (`V1 sound` …), then A1–A3. Overlapping clips on one track go to an extra track (`V1 (2)`), since OTIO tracks can't overlap. Hidden video tracks and muted or soloed-out audio tracks are exported disabled; locked tracks are noted in the track's metadata.
+- **Clips:** each clip names its file and has its source range in frames from the start of the file (stills from 0). Media references carry the file's length, so editors know the handles. Empty space becomes gaps.
+- **Crossfades** become `SMPTE_Dissolve` transitions. The cut is where the incoming clip starts and the dissolve runs on from there into the outgoing clip's handle, as in Sequence Studio and the EDL export. Picture and sound both get them. Dips, wipes, pushes, slides, irises and zooms are dissolves too, named after their style.
+- **Markers** keep their name, comment, range and colour. Titles become magenta markers with their text, and notes pink markers, so neither is mistaken for your own markers (OTIO has no text layers).
+- **Not carried:** position, scale, rotation, crop, opacity, volume, keyframes, fades, grades and looks, effects, blend modes and keys, audio effects, mixer settings and output gain. The export lists each one it finds so you can redo it. The clip's opacity or volume, fades and track are kept in its `reelcraft` metadata for tools that want them.
+- **Compatibility:** the file uses the schema versions of OTIO 0.14 (`Clip.1`, `Marker.2`), which every newer release reads and upgrades, so editors with an older built-in OTIO open it too.
+
+Verified with OpenTimelineIO 0.18.1:
+- **Sample sequence:** read back with every clip's record range and source range as expected. The sequence had a crossfade, a wipe between two stills, an overlapping still, music, a title, two markers, a note and a name with `&`, `<`, quotes and `ü`.
+- **Structure:** each dissolve had media in the outgoing clip's handle, and the file round-tripped through OTIO unchanged.
+- **Cross-check:** OTIO's own CMX 3600 adapter turned the V1 track into the same events and dissolve as ReelCraft's EDL export.
+- **In Chromium:** the menu item is disabled on an empty timeline. With two clips crossfaded through the transition controls, a tone on A1 and a marker, the downloaded `.otio` read back with a 15-frame dissolve on V1 and its sound, and the green marker. There were no page errors.
+
 ## EDL export (CMX 3600)
 
 **Export EDL…** in Sequence Studio's header saves the edit as CMX 3600 edit decision lists, which Premiere Pro, DaVinci Resolve, Avid Media Composer and OpenTimelineIO can read. An EDL holds a single track, so each track is its own `.edl`; choosing several tracks downloads them together as a `.zip`.
@@ -699,7 +716,7 @@ Unit tests check the K-weighting against the BS.1770 coefficients, a 1 kHz tone 
 
 Sequence Studio is laid out like a desktop editor and fits the window, so nothing scrolls the page:
 
-- **Top bar:** **File** (New sequence, Open project…, Save project, Import media…), the project name, the export resolution, **Export sequence ↗**, and **More exports** — the WAV format and **Export WAV ↓**, **Export XML (Premiere/Resolve)** and **Export EDL…**.
+- **Top bar:** **File** (New sequence, Open project…, Save project, Import media…), the project name, the export resolution, **Export sequence ↗**, and **More exports** — the WAV format and **Export WAV ↓**, **Export XML (Premiere/Resolve)**, **Export OTIO (OpenTimelineIO)** and **Export EDL…**.
 - **Panes:** media bin above the Source monitor on the left, the program monitor in the middle, the inspector on the right, and the timeline across the bottom. Every border between panes can be dragged — or focused and moved with the arrow keys — and the sizes are remembered in this browser. Each pane scrolls on its own.
 - **Panel rail:** the strip at the right edge opens Auto-captions, Smart cut, Brand kit, Mixer, Loudness, Notes and Markers in the inspector's place; badges show open notes, markers, solo and output gain. Click the same button again, **Inspector**, or a panel's ✕ to go back to the inspector. N and M still open Notes and Markers from the keyboard.
 - **Timeline toolbar:** one row — Undo and Redo, the trim tools, Split, Delete, Ripple delete, trim to playhead, the three-point marks, ＋ Title and ＋ Note — with zoom at the end. Icon buttons have names for screen readers and tooltips; if the window is narrow the row scrolls sideways instead of wrapping.

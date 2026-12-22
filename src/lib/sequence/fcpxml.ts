@@ -71,17 +71,18 @@ export function lanes(s: Sequence, track: TrackId, media: (c: Item) => boolean):
   );
 }
 
-/** Build the XML for the sequence at `res` (the frame size of the exported sequence). */
-export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): XmlExport {
-  const fps = s.fps;
-  const rate = `<rate>${tag("timebase", fps)}${tag("ntsc", "FALSE")}</rate>`;
-  const { width, height } = dimensions(s, res);
-  const total = Math.max(0, ...s.items.map(end));
+/**
+ * What an interchange export can't carry, as lines for the person to redo in their editor.
+ * `levels`: clip opacity and volume are exported (at each clip's start); `dips`: dip-to-colour
+ * transitions are exported as such (otherwise they count among the restyled transitions).
+ */
+export function notCarried(s: Sequence, opts: { levels: boolean; dips: boolean }): string[] {
   const notes: string[] = [];
   const counts = {
     motion: 0,
     crop: 0,
     keys: 0,
+    levels: 0,
     grade: 0,
     fades: 0,
     titles: 0,
@@ -90,7 +91,79 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
     effects: 0,
     audioFx: 0,
   };
+  for (const c of s.items) {
+    if (c.title) {
+      counts.titles++;
+      continue;
+    }
+    if (c.x !== 0.5 || c.y !== 0.5 || c.scale !== 1 || c.rotation) counts.motion++;
+    if (c.cropLeft || c.cropRight || c.cropTop || c.cropBottom) counts.crop++;
+    if (c.keys && Object.keys(c.keys).length) counts.keys++;
+    if (c.opacity !== 1 || c.volume !== 1) counts.levels++;
+    if (c.colorGrade || c.grade) counts.grade++;
+    if (c.fadeIn || c.fadeOut) counts.fades++;
+    if (c.blend || c.key) counts.blend++;
+    if (c.audioFx) counts.audioFx++;
+    if (c.blur || c.sharpen || c.vignette || c.keys?.blur || c.keys?.sharpen || c.keys?.vignette)
+      counts.effects++;
+    const style = transitionFrames(s, c) ? c.transition?.kind : undefined;
+    if (
+      style &&
+      style !== "crossfade" &&
+      !(opts.dips && (style === "dip-black" || style === "dip-white"))
+    )
+      counts.styled++;
+  }
+  const n = (k: number, what: string) => (k ? `${k} clip${k === 1 ? "" : "s"} with ${what}` : "");
+  for (const line of [
+    n(counts.motion, "position, scale or rotation changes — reposition them in your editor"),
+    n(counts.crop, "crops — re-crop them"),
+    opts.levels ? "" : n(counts.levels, "opacity or volume changes — set the levels there"),
+    n(
+      counts.keys,
+      opts.levels
+        ? "keyframes — the value at each clip's start is used"
+        : "keyframes — redo them there",
+    ),
+    n(counts.grade, "colour grades or looks — regrade, or apply the same LUT there"),
+    n(counts.fades, "fades in/out — add them as transitions there"),
+    n(counts.blend, "blend modes or green/blue screen keys — set them there"),
+    n(counts.effects, "blur, sharpen or vignette — add those effects there"),
+    n(counts.audioFx, "audio effects (EQ, gate or compressor) — add them there"),
+    counts.styled
+      ? `${counts.styled} ${opts.dips ? "wipe, push, slide, iris or zoom" : "dip, wipe, push, slide, iris or zoom"} transition${counts.styled === 1 ? "" : "s"} exported as cross dissolves — swap in the matching transition there`
+      : "",
+    counts.titles
+      ? `${counts.titles} title${counts.titles === 1 ? "" : "s"} exported as markers with their text — rebuild them as text layers`
+      : "",
+  ])
+    if (line) notes.push(line);
+  const mixed = s.tracks.filter((t) => t.gain || t.pan);
+  if (mixed.length)
+    notes.push(
+      `Track mixer settings (${mixed
+        .map(
+          (t) =>
+            `${t.id} ${t.gain ? `${t.gain > 0 ? "+" : ""}${t.gain.toFixed(1)} dB` : ""}${t.gain && t.pan ? ", " : ""}${t.pan ? `pan ${t.pan < 0 ? "L" : "R"}${Math.round(Math.abs(t.pan) * 100)}` : ""}`,
+        )
+        .join("; ")}) — set the track levels there`,
+    );
+  if (s.tracks.some((t) => t.solo))
+    notes.push("Soloed tracks: the other tracks' sound is exported disabled");
+  if (s.outputGain)
+    notes.push(
+      `Output gain of ${s.outputGain > 0 ? "+" : ""}${s.outputGain.toFixed(1)} dB — apply it to the mix there`,
+    );
+  return notes;
+}
 
+/** Build the XML for the sequence at `res` (the frame size of the exported sequence). */
+export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): XmlExport {
+  const fps = s.fps;
+  const rate = `<rate>${tag("timebase", fps)}${tag("ntsc", "FALSE")}</rate>`;
+  const { width, height } = dimensions(s, res);
+  const total = Math.max(0, ...s.items.map(end));
+  const notes: string[] = [];
   // One <file> per source; later references use its id alone.
   const fileIds = new Map<string, string>();
   const written = new Set<string>();
@@ -238,68 +311,20 @@ export function sequenceToFcpXml(s: Sequence, res: 720 | 1080 | 2160 = 1080): Xm
       links.filter((l) => l.item === itemId).length > 1 ? linkXml(itemId) : "",
     );
 
-  // Titles become markers carrying their text; everything else is reported.
+  // Titles become markers carrying their text; what else doesn't carry over is reported.
   const markers: string[] = [];
   for (const c of s.items) {
-    if (c.title) {
-      counts.titles++;
-      const first =
-        c.title.text
-          .split("\n")
-          .find((l) => l.trim())
-          ?.trim() ?? "Title";
-      markers.push(
-        `<marker>${tag("name", first.slice(0, 80))}${tag("comment", `Title (${c.track}): ${c.title.text.replace(/\n/g, " / ")}`)}${tag("in", c.start)}${tag("out", end(c))}</marker>`,
-      );
-      continue;
-    }
-    if (c.x !== 0.5 || c.y !== 0.5 || c.scale !== 1 || c.rotation) counts.motion++;
-    if (c.cropLeft || c.cropRight || c.cropTop || c.cropBottom) counts.crop++;
-    if (c.keys && Object.keys(c.keys).length) counts.keys++;
-    if (c.colorGrade || c.grade) counts.grade++;
-    if (c.fadeIn || c.fadeOut) counts.fades++;
-    if (c.blend || c.key) counts.blend++;
-    if (c.audioFx) counts.audioFx++;
-    if (c.blur || c.sharpen || c.vignette || c.keys?.blur || c.keys?.sharpen || c.keys?.vignette)
-      counts.effects++;
-    const style = transitionFrames(s, c) ? c.transition?.kind : undefined;
-    if (style && style !== "dip-black" && style !== "dip-white") counts.styled++;
+    if (!c.title) continue;
+    const first =
+      c.title.text
+        .split("\n")
+        .find((l) => l.trim())
+        ?.trim() ?? "Title";
+    markers.push(
+      `<marker>${tag("name", first.slice(0, 80))}${tag("comment", `Title (${c.track}): ${c.title.text.replace(/\n/g, " / ")}`)}${tag("in", c.start)}${tag("out", end(c))}</marker>`,
+    );
   }
-  const n = (k: number, what: string) => (k ? `${k} clip${k === 1 ? "" : "s"} with ${what}` : "");
-  for (const line of [
-    n(counts.motion, "position, scale or rotation changes — reposition them in your editor"),
-    n(counts.crop, "crops — re-crop them"),
-    n(counts.keys, "keyframes — the value at each clip's start is used"),
-    n(counts.grade, "colour grades or looks — regrade, or apply the same LUT there"),
-    n(counts.fades, "fades in/out — add them as transitions there"),
-    n(counts.blend, "blend modes or green/blue screen keys — set them there"),
-    n(counts.effects, "blur, sharpen or vignette — add those effects there"),
-    n(counts.audioFx, "audio effects (EQ, gate or compressor) — add them there"),
-    counts.styled
-      ? `${counts.styled} wipe, push, slide, iris or zoom transition${counts.styled === 1 ? "" : "s"} exported as cross dissolves — swap in the matching transition there`
-      : "",
-    counts.titles
-      ? `${counts.titles} title${counts.titles === 1 ? "" : "s"} exported as markers with their text — rebuild them as text layers`
-      : "",
-  ])
-    if (line) notes.push(line);
-  const mixed = s.tracks.filter((t) => t.gain || t.pan);
-  if (mixed.length)
-    notes.push(
-      `Track mixer settings (${mixed
-        .map(
-          (t) =>
-            `${t.id} ${t.gain ? `${t.gain > 0 ? "+" : ""}${t.gain.toFixed(1)} dB` : ""}${t.gain && t.pan ? ", " : ""}${t.pan ? `pan ${t.pan < 0 ? "L" : "R"}${Math.round(Math.abs(t.pan) * 100)}` : ""}`,
-        )
-        .join("; ")}) — set the track levels there`,
-    );
-  if (s.tracks.some((t) => t.solo))
-    notes.push("Soloed tracks: the other tracks' sound is exported disabled");
-  if (s.outputGain)
-    notes.push(
-      `Output gain of ${s.outputGain > 0 ? "+" : ""}${s.outputGain.toFixed(1)} dB — apply it to the mix there`,
-    );
-
+  notes.push(...notCarried(s, { levels: true, dips: true }));
   // Timeline markers keep their name, comment and range; the XML has no field for colour.
   for (const m of sortMarkers(s.markers ?? [])) {
     const comment = m.comment?.replace(/\r?\n/g, " / ") ?? "";
