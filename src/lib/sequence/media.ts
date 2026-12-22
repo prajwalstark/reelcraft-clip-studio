@@ -47,6 +47,16 @@ import { gainFactor } from "./loudness";
 import { fxActive, processAudioFx } from "./audiofx";
 import { encodeWav, type WavBits } from "./wav";
 import { ensureFont, renderTitle, titleAnimAt } from "./titles";
+import {
+  type GifOptions,
+  GifWriter,
+  MAX_GIF_FRAMES,
+  buildPalette,
+  gifSize,
+  gifTiming,
+  indexPixels,
+  paletteLookup,
+} from "./gif";
 export type Files = Map<string, File>;
 export const RATE = 48000;
 export function bounded<T>(promise: Promise<T>, signal: AbortSignal, ms = 30000): Promise<T> {
@@ -283,12 +293,34 @@ function canvasBlur() {
   }
   return filterBlur;
 }
+/** How far ahead (seconds) playback may jump and still decode forward rather than seek. */
+const LIVE_JUMP = 2;
 export class MediaSession {
   private inputs = new Map<string, Input>();
   private pictures = new Map<string, ImageBitmap>();
   private sinks = new Map<string, CanvasSink>();
   private iterators = new Map<string, AsyncGenerator<WrappedCanvas | null, void, unknown>>();
   private closed = false;
+  /**
+   * The frames a sequential pass will draw, ascending, when it doesn't draw every frame from 0
+   * (a GIF's range at its own frame rate). Each clip then decodes just these, in order.
+   */
+  plan: readonly number[] | undefined;
+  /**
+   * Set while the preview plays: each clip then keeps a decoder running forward from where it
+   * started, instead of seeking back to a keyframe and decoding up to every frame shown (which,
+   * for 4K or long-GOP files, can't keep up). Scrubbing and stepping still seek.
+   */
+  live = false;
+  private liveDecoders = new Map<
+    string,
+    {
+      asset: string;
+      it: AsyncGenerator<WrappedCanvas, void, unknown>;
+      current: WrappedCanvas;
+    }
+  >();
+  private liveUsed = new Set<string>();
   private enhancer: FrameEnhancer | undefined;
   /** Scratch layer for grading one clip before compositing it. */
   private layer: HTMLCanvasElement | undefined;
@@ -319,6 +351,8 @@ export class MediaSession {
     for (const input of this.inputs.values()) input.dispose();
     for (const b of this.pictures.values()) b.close();
     for (const it of this.iterators.values()) void it.return().catch(() => {});
+    for (const d of this.liveDecoders.values()) void d.it.return().catch(() => {});
+    this.liveDecoders.clear();
     this.inputs.clear();
     this.pictures.clear();
     this.sinks.clear();
@@ -341,6 +375,9 @@ export class MediaSession {
   }
   async draw(canvas: HTMLCanvasElement, frame: number, sequential = false) {
     this.signal.throwIfAborted();
+    // Decoders of clips the last frame didn't show are done with.
+    if (this.live) this.endLive(this.liveUsed);
+    this.liveUsed = new Set();
     const s = this.s; // Keep one immutable edit snapshot throughout this asynchronous draw.
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas is unavailable.");
@@ -377,7 +414,10 @@ export class MediaSession {
         }
         image = b;
       } else {
-        const key = sequential ? c.id : a.id;
+        const time = a.origin + c.sourceIn + (frame - c.start) / s.fps;
+        // Playing in the preview: each clip has its own decoder running forward.
+        const live = this.live && !sequential;
+        const key = sequential ? c.id : live ? `live:${c.id}` : a.id;
         let sink = this.sinks.get(key);
         if (!sink) {
           const track = await bounded(this.input(a).getPrimaryVideoTrack(), this.signal);
@@ -393,20 +433,18 @@ export class MediaSession {
         if (sequential) {
           let it = this.iterators.get(c.id);
           if (!it) {
-            const times = Array.from(
-              { length: c.frames },
-              (_, i) => a.origin + c.sourceIn + i / s.fps,
-            );
+            const times = this.plan
+              ? this.plan
+                  .filter((f) => f >= c.start && f < end(c))
+                  .map((f) => a.origin + c.sourceIn + (f - c.start) / s.fps)
+              : Array.from({ length: c.frames }, (_, i) => a.origin + c.sourceIn + i / s.fps);
             it = sink.canvasesAtTimestamps(times);
             this.iterators.set(c.id, it);
           }
           const next = await bounded(it.next(), this.signal);
           wrapped = next.done ? null : next.value;
-        } else
-          wrapped = await bounded(
-            sink.getCanvas(a.origin + c.sourceIn + (frame - c.start) / s.fps),
-            this.signal,
-          );
+        } else if (live) wrapped = await this.liveCanvas(c, a, sink, time);
+        else wrapped = await bounded(sink.getCanvas(time), this.signal);
         if (!wrapped) throw new Error(`No decoded frame in ${a.name} at the requested time.`);
         image = wrapped.canvas;
       }
@@ -617,9 +655,63 @@ export class MediaSession {
     lctx.drawImage(scratch, 0, 0, sw, sh, 0, 0, lw, lh);
     lctx.restore();
   }
+  /**
+   * The clip's frame at `time` (seconds in its file), or the newest one decoded on the way there,
+   * from its forward decoder: advanced past the frames in between, or started afresh when
+   * playback went back or jumped ahead.
+   */
+  private async liveCanvas(c: Item, a: Asset, sink: CanvasSink, time: number) {
+    this.liveUsed.add(c.id);
+    let d = this.liveDecoders.get(c.id);
+    if (
+      d &&
+      (d.asset !== a.id ||
+        time < d.current.timestamp - 0.001 ||
+        time > d.current.timestamp + LIVE_JUMP)
+    ) {
+      void d.it.return().catch(() => {});
+      this.liveDecoders.delete(c.id);
+      d = undefined;
+    }
+    if (!d) {
+      const it = sink.canvases(time);
+      const first = await bounded(it.next(), this.signal);
+      if (first.done) return null;
+      d = { asset: a.id, it, current: first.value };
+      this.liveDecoders.set(c.id, d);
+    }
+    // Catch up to the playhead, but within about a frame's time: a computer that decodes slower
+    // than real time then shows frames at the rate it can (seeking again once 2 s behind)
+    // instead of decoding ever longer stretches between pictures.
+    const budget = performance.now() + 1000 / this.s.fps;
+    while (d.current.timestamp + d.current.duration <= time + 0.0005) {
+      if (performance.now() > budget) break;
+      const next = await bounded(d.it.next(), this.signal);
+      // Past the file's last frame: keep showing it.
+      if (next.done) break;
+      d.current = next.value;
+    }
+    return d.current;
+  }
+  /** Stop the forward decoders (playback stopped), or those of clips no longer on screen. */
+  endLive(keep: ReadonlySet<string> = new Set()) {
+    for (const [id, d] of this.liveDecoders)
+      if (!keep.has(id)) {
+        void d.it.return().catch(() => {});
+        this.liveDecoders.delete(id);
+        this.sinks.delete(`live:${id}`);
+      }
+  }
+  /** The last frame of the clip a sequential pass draws. */
+  private lastFrame(c: Item) {
+    if (!this.plan) return end(c) - 1;
+    let last = -1;
+    for (const f of this.plan) if (f >= c.start && f < end(c)) last = f;
+    return last;
+  }
   /** After a clip's last frame in a sequential (export) pass, release its decoder. */
   private async finishClip(c: Item, frame: number, sequential: boolean) {
-    if (!sequential || frame !== end(c) - 1) return;
+    if (!sequential || frame !== this.lastFrame(c)) return;
     const iterator = this.iterators.get(c.id);
     if (iterator) await bounded(iterator.return(), this.signal);
     this.iterators.delete(c.id);
@@ -877,6 +969,103 @@ export async function exportWav(
     session.dispose();
   }
 }
+/** The picture clips seen between `start` and `stop` must be linked, and their grades renderable. */
+function assertPictures(s: Sequence, files: Files, start: number, stop: number) {
+  for (const c of s.items) {
+    if (c.title || assetOf(s, c).kind === "audio" || end(c) <= start || c.start >= stop) continue;
+    if (!files.has(c.assetId)) throw new Error(`Relink ${assetOf(s, c).name} before exporting.`);
+    assertGradeRenderable(assetOf(s, c).name, c);
+  }
+}
+
+/** Frames sampled to choose a GIF's palette. */
+const PALETTE_SAMPLES = 12;
+
+/**
+ * An animated GIF of the sequence (or its In/Out range) from the same renderer as video exports.
+ * A first pass draws frames spread over the range to choose one palette; the second draws every
+ * GIF frame in order, each clip decoding just the frames it needs.
+ */
+export async function exportGif(
+  s: Sequence,
+  files: Files,
+  opts: GifOptions,
+  signal: AbortSignal,
+  progress: (message: string) => void,
+) {
+  const t = gifTiming(s, opts);
+  if (!t.frames.length)
+    throw new Error(
+      opts.range === "marks" ? "The In/Out range is empty." : "Add clips before exporting.",
+    );
+  if (t.frames.length > MAX_GIF_FRAMES)
+    throw new Error(
+      `That's ${t.frames.length} GIF frames; the limit is ${MAX_GIF_FRAMES}. Mark a shorter In/Out range or choose a lower frame rate.`,
+    );
+  assertPictures(s, files, t.start, t.stop);
+  const { width, height } = gifSize(s, opts.size);
+  const canvas = document.createElement("canvas");
+  Object.assign(canvas, { width, height });
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("Canvas is unavailable.");
+  const session = new MediaSession(s, files, signal);
+  try {
+    session.prepareEnhancement(width, height);
+    const samples: Uint8ClampedArray[] = [];
+    const n = Math.min(PALETTE_SAMPLES, t.frames.length);
+    for (let i = 0; i < n; i++) {
+      progress(`Choosing colours ${Math.round(((i + 1) / n) * 100)}%`);
+      const f = t.frames[Math.floor(((i + 0.5) * t.frames.length) / n)]!;
+      await session.draw(canvas, f);
+      samples.push(ctx.getImageData(0, 0, width, height).data);
+    }
+    const palette = buildPalette(samples);
+    const lut = paletteLookup(palette);
+    const writer = new GifWriter(width, height, palette, opts.loop);
+    session.plan = t.frames;
+    for (let i = 0; i < t.frames.length; i++) {
+      signal.throwIfAborted();
+      await session.draw(canvas, t.frames[i]!, true);
+      const px = ctx.getImageData(0, 0, width, height).data;
+      writer.add(indexPixels(px, width, height, lut, opts.dither), t.delays[i]!);
+      if (i % 6 === 0) progress(`Encoding GIF ${Math.round(((i + 1) / t.frames.length) * 100)}%`);
+    }
+    signal.throwIfAborted();
+    const blob = new Blob([writer.finish()], { type: "image/gif" });
+    return { blob, width, height, frames: t.frames.length, seconds: t.seconds, fps: t.fps };
+  } finally {
+    session.dispose();
+  }
+}
+
+/** One frame of the sequence as a PNG at the export resolution. */
+export async function exportFrame(
+  s: Sequence,
+  files: Files,
+  frame: number,
+  res: 720 | 1080 | 2160,
+  signal: AbortSignal,
+) {
+  if (!totalFrames(s)) throw new Error("Add clips before exporting.");
+  assertPictures(s, files, frame, frame + 1);
+  const { width, height } = dimensions(s, res);
+  const canvas = document.createElement("canvas");
+  Object.assign(canvas, { width, height });
+  const session = new MediaSession(s, files, signal);
+  try {
+    session.prepareEnhancement(width, height);
+    await session.draw(canvas, frame);
+    const blob = await bounded(
+      new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png")),
+      signal,
+    );
+    if (!blob) throw new Error("The browser couldn't encode the PNG.");
+    return { blob, width, height };
+  } finally {
+    session.dispose();
+  }
+}
+
 export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob),
     a = document.createElement("a");

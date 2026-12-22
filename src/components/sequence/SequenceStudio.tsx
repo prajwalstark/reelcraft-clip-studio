@@ -84,7 +84,16 @@ import {
   transitionFrames,
   addTitle,
 } from "@/lib/sequence/model";
-import { probe, download, exportSequence, exportWav, type Files } from "@/lib/sequence/media";
+import {
+  probe,
+  download,
+  exportFrame,
+  exportGif,
+  exportSequence,
+  exportWav,
+  type Files,
+} from "@/lib/sequence/media";
+import type { GifOptions } from "@/lib/sequence/gif";
 import { WAV_FORMATS, validWavBits, type WavBits } from "@/lib/sequence/wav";
 import {
   DEFAULT_ENHANCEMENT,
@@ -155,6 +164,7 @@ import {
 } from "@/lib/sequence/shuttle";
 import { PasteAttributesDialog } from "./PasteAttributesDialog";
 import { EdlDialog } from "./EdlDialog";
+import { GifDialog } from "./GifDialog";
 import { type Copied, pasteAttributes, pasteSummary } from "@/lib/sequence/attributes";
 import { readTitle } from "@/lib/sequence/titles";
 import {
@@ -860,7 +870,9 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
   /** Open a panel, or close it if it's the one open. */
   const togglePanel = (id: PanelId) => setPanel((p) => (p === id ? null : id));
   const [edlOpen, setEdlOpen] = useState(false);
-  const dialogFromMenu = useRef(false);
+  const [gifOpen, setGifOpen] = useState(false);
+  /** The dialog chosen in the More exports menu, opened once the menu closes. */
+  const dialogFromMenu = useRef<"edl" | "gif" | null>(null);
   // Layout: resizable panes on wide screens, tabs on narrow ones.
   const compact = useMatches(NARROW);
   const [view, setView] = useState<View>("timeline");
@@ -1856,6 +1868,42 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
       },
     );
   };
+  const exportGifFile = (options: GifOptions) =>
+    void run("Preparing GIF…", async (signal) => {
+      const r = await exportGif(
+        structuredClone(sequence),
+        new Map(files),
+        options,
+        signal,
+        setBusy,
+      );
+      signal.throwIfAborted();
+      download(r.blob, `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}.gif`);
+      const size =
+        r.blob.size < 1e6
+          ? `${Math.max(1, Math.round(r.blob.size / 1e3))} KB`
+          : `${(r.blob.size / 1e6).toFixed(1)} MB`;
+      toast.success(
+        `Exported a ${r.width}×${r.height} GIF: ${r.frames} frames at ${r.fps} fps, ${r.seconds.toFixed(1)} s, ${size}.`,
+      );
+    });
+  const exportStill = () =>
+    void run("Exporting frame…", async (signal) => {
+      const at = Math.min(frame, Math.max(0, totalFrames(sequence) - 1));
+      const r = await exportFrame(
+        structuredClone(sequence),
+        new Map(files),
+        at,
+        resolution,
+        signal,
+      );
+      signal.throwIfAborted();
+      download(
+        r.blob,
+        `${sequence.name.replace(/[^a-z0-9_-]/gi, "_")}_frame${String(at).padStart(5, "0")}.png`,
+      );
+      toast.success(`Exported frame ${at} as a ${r.width}×${r.height} PNG.`);
+    });
   const noMedia = !sequence.items.some((c) => !c.title);
   const noSound = !sequence.items.some((c) => !c.title && assetOf(sequence, c).hasAudio);
   // The workspace's parts, arranged below as resizable panes (wide screens) or tabs (narrow).
@@ -3090,10 +3138,12 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               className="seq-menu"
               onCloseAutoFocus={(e) => {
                 // A dialog chosen in the menu opens once the menu has let go of the focus.
-                if (!dialogFromMenu.current) return;
+                const chosen = dialogFromMenu.current;
+                if (!chosen) return;
                 e.preventDefault();
-                dialogFromMenu.current = false;
-                setEdlOpen(true);
+                dialogFromMenu.current = null;
+                if (chosen === "edl") setEdlOpen(true);
+                else setGifOpen(true);
               }}
             >
               <DropdownMenuLabel>Audio</DropdownMenuLabel>
@@ -3142,10 +3192,28 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
                 disabled={noMedia}
                 title="CMX 3600 edit decision lists, one per track, for Premiere Pro, DaVinci Resolve, Avid and other editors"
                 onSelect={() => {
-                  dialogFromMenu.current = true;
+                  dialogFromMenu.current = "edl";
                 }}
               >
                 Export EDL…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Pictures</DropdownMenuLabel>
+              <DropdownMenuItem
+                disabled={!sequence.items.length}
+                title="An animated GIF of the sequence, or of its In to Out range"
+                onSelect={() => {
+                  dialogFromMenu.current = "gif";
+                }}
+              >
+                Export GIF…
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!sequence.items.length}
+                title="The frame under the playhead as a PNG at the export resolution"
+                onSelect={exportStill}
+              >
+                Export frame (PNG) ↓
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -3334,6 +3402,16 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
         </Group>
       )}
       {edlOpen && <EdlDialog sequence={sequence} onClose={() => setEdlOpen(false)} />}
+      {gifOpen && (
+        <GifDialog
+          sequence={sequence}
+          onClose={() => setGifOpen(false)}
+          onExport={(options) => {
+            setGifOpen(false);
+            exportGifFile(options);
+          }}
+        />
+      )}
       {pasting && copied && (
         <PasteAttributesDialog
           sequence={sequence}

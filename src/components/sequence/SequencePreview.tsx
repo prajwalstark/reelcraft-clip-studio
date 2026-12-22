@@ -116,6 +116,10 @@ export function SequencePreview({
       playToken = 0;
     const stop = () => {
       playToken++;
+      session.live = false;
+      session.endLive();
+      // Playback may have shown a frame a little behind the playhead: draw the exact one.
+      last = -1;
       audioController?.abort();
       audioController = undefined;
       active = false;
@@ -198,6 +202,8 @@ export function SequencePreview({
           Object.assign(scratch, size);
         const generation = revision.current;
         session.s = sequence;
+        // While playing, decode each clip forward instead of seeking for every frame.
+        session.live = active;
         void session
           .draw(scratch, wanted)
           .then(() => {

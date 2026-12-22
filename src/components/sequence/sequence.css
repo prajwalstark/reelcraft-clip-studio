@@ -1853,6 +1853,16 @@
 .seq-dialog.seq-edl label.seq-field select {
   width: 100%;
 }
+/* Export GIF dialog */
+.seq-dialog.seq-gif label.seq-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  margin-top: 6px;
+}
+.seq-dialog.seq-gif label.seq-field select {
+  width: 100%;
+}
 
 /* ---------- Workspace layout: one screen, resizable panes (wide) or tabs (narrow) ---------- */
 .seq-topbar {

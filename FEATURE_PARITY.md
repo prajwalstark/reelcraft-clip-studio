@@ -324,6 +324,39 @@ Verified in Chromium with two copies of a 20-second test pattern (with sound) on
 
 Unit tests cover timecode at 24 and 30 fps, exact event lines, dissolves, flattening overlaps (and fully covered clips), `V` / `AA/V` / `AA` channels, unique reel names, locator placement, one file per track and the list of what isn't carried over.
 
+
+## GIF and still export
+
+The **Pictures** section of **More exports** in Sequence Studio makes pictures to share where a video won't do: an animated GIF for chats, docs, issue trackers and previews, or a single frame as a PNG.
+
+**Export GIF…** opens a dialog (its choices are remembered in this browser):
+- **Range:** the whole sequence, or **In to Out** when you've marked one (I and O). The dialog starts on the marked range when there is one.
+- **Size:** 320, 480, 640 or 800 pixels along the longer side, shown as the exact width × height for the sequence's canvas.
+- **Frame rate:** 10, 12, 15, 24 or 30 fps, up to the sequence's own. Frames are taken from the timeline at that rate, and each frame's delay is rounded so the GIF lasts exactly as long as the range.
+- **Dither:** ordered dithering smooths gradients at the cost of a slightly larger file. Untick it for flat graphics.
+- **Loop forever**, or play once.
+- **Limit:** a summary line shows the frame count, length and size. Above 900 frames the export is blocked, with a hint to mark a shorter range or lower the frame rate.
+
+The GIF looks like the export: same compositing, titles, grades, effects and transitions, and the Video Enhancer when it's on. GIFs have no sound. All frames share one 256-colour palette, chosen by median cut from 12 frames spread across the range. Footage whose colours change completely from shot to shot can show banding, and dithering helps there. To keep files small, consecutive frames that come out identical are merged into one longer frame, and each frame stores only the rectangle that changed, with unchanged pixels left transparent.
+
+**Export frame (PNG) ↓** saves the frame under the playhead at the export resolution chosen in the top bar (for example 3840×2160 for 4K UHD), named after the sequence and frame number (`Name_frame00089.png`).
+
+Both use the same bounded, abort-aware frame decoding as the video export, and stop if a picture clip's media needs relinking.
+
+Verified:
+- **Unit tests:**
+  - Timing at every rate, including uneven delays that still add up exactly, and In/Out ranges.
+  - Sizes, palettes and dithering.
+  - LZW compression, decoded by an independent reader, including the dictionary reset.
+  - The file structure: loop extension, frame delays, changed rectangles and transparency.
+  - The dialog's defaults, remembered choices, frame limit and Escape.
+- **In Chromium**, with In at frame 30 and Out at 89 on a 30 fps sequence, a 320 px GIF at 10 fps:
+  - It downloaded with 20 frames of 100 ms (2.0 s), set to loop.
+  - On a test clip with a white bar moving 3 px per frame, the frames showed sequence frames 30, 33, … 87 exactly.
+  - **Export frame (PNG)** at the playhead (frame 89) gave a 3840×2160 PNG of frame 89.
+  - A whole 12 s, 720p clip made a 180-frame, 480×270 GIF at 15 fps in 7.3 s (2.1 MB). FFmpeg read it back as 180 frames lasting 12.0 s.
+  - The dialog fits a 390 px phone screen, and there were no page errors.
+
 ## Smart cut
 
 **Smart cut** (Sequence Studio panel rail) cleans up a talking clip the way an editor's first pass would: select a clip with speech and choose **Find cuts**. It transcribes that clip's own audio on this device (the same Whisper models as auto-captions) and measures its loudness, then proposes cuts for:
@@ -412,6 +445,19 @@ Verified in Chromium with two 20 s test-pattern clips on V1 and an 8 s tone on A
 - **Source monitor:** L played the source at 1×. Three more presses gave 8×, muted with a "▶▶ 8×" readout. J ran it back about a second in a second, and K stopped it. → stepped exactly 1/30 s, and the timeline playhead didn't move.
 
 Unit tests cover the speed sequence (doubling, the limit, switching direction, from slow motion), when sound is heard, the readouts, the time-to-frame mapping both ways (stopping at either end, and the frame shown first going backward), reversing samples, and edit points across tracks.
+
+
+### Smooth playback of 4K and long-GOP footage
+
+While the program monitor plays, each clip keeps a decoder running forward through its file, so every frame is decoded once. Paused, scrubbing and frame steps still jump straight to the exact frame. Before, every frame shown during playback was fetched on its own, seeking back to the previous keyframe and decoding forward from there. With 4K phone or camera footage, where keyframes can be seconds apart, that meant decoding dozens of frames for each one shown, and playback stuttered.
+
+- **Slow computers:** if the computer decodes more slowly than real time, the monitor shows the newest frame it has, at the rate it can. Once it falls 2 s behind it jumps back to the playhead, and when paused it always shows the exact frame.
+- **Jumps:** a jump of more than 2 s ahead, or any step back (including backward shuttle), starts the clip's decoder afresh at the new point.
+
+Measured in production builds in Chromium (software decoding on 4 CPUs, the 360p monitor):
+- 12 s of 720p H.264 with a keyframe every 4 s: 10.2 frames shown per second before, 29.8 after.
+- The same at 3840×2160: 3.2 before, 11.3 after, limited by software decoding. Computers that decode in hardware should reach the full frame rate.
+- Short-GOP and small files: 29.8 before and after.
 
 ## Markers in Sequence Studio
 
