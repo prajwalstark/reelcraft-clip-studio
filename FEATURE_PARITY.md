@@ -449,15 +449,24 @@ Unit tests cover the speed sequence (doubling, the limit, switching direction, f
 
 ### Smooth playback of 4K and long-GOP footage
 
-While the program monitor plays, each clip keeps a decoder running forward through its file, so every frame is decoded once. Paused, scrubbing and frame steps still jump straight to the exact frame. Before, every frame shown during playback was fetched on its own, seeking back to the previous keyframe and decoding forward from there. With 4K phone or camera footage, where keyframes can be seconds apart, that meant decoding dozens of frames for each one shown, and playback stuttered.
+While the program monitor plays, each clip keeps a decoder running forward through its file, so every frame is decoded once. Paused, scrubbing and frame steps still jump straight to the exact frame, drawn at full quality.
 
-- **Slow computers:** if the computer decodes more slowly than real time, the monitor shows the newest frame it has, at the rate it can. Once it falls 2 s behind it jumps back to the playhead, and when paused it always shows the exact frame.
+Two things made 4K playback lag, and both are fixed:
+- **Seeking for every frame.** Each frame shown used to be fetched on its own, seeking back to the previous keyframe and decoding forward from there. With 4K footage whose keyframes are seconds apart, that meant decoding dozens of frames for each one shown.
+- **Converting every frame.** Turning a decoded 3840×2160 frame into a picture costs far more than decoding it. Playback now converts only the frame it shows, in one pass at the monitor's size. Frames skipped to keep up are discarded unconverted.
+
+- **Slow computers:** if a computer decodes more slowly than real time, the monitor shows the newest frame it has. Once it falls 2 s behind it jumps to the playhead, and when paused it always shows the exact frame.
 - **Jumps:** a jump of more than 2 s ahead, or any step back (including backward shuttle), starts the clip's decoder afresh at the new point.
 
-Measured in production builds in Chromium (software decoding on 4 CPUs, the 360p monitor):
-- 12 s of 720p H.264 with a keyframe every 4 s: 10.2 frames shown per second before, 29.8 after.
-- The same at 3840×2160: 3.2 before, 11.3 after, limited by software decoding. Computers that decode in hardware should reach the full frame rate.
-- Short-GOP and small files: 29.8 before and after.
+Measured in production builds in Chromium (software decoding on 4 CPUs, no GPU, the 360p monitor), as distinct pictures shown per second:
+
+| Footage | Before | After |
+|---|---|---|
+| A 21.7 s 3840×2160 AV1 clip at 25 fps (a typical 4K download) | 13.4 | 22.5 |
+| 3840×2160 H.264, keyframe every 4 s | 12.1 | 28.8 |
+| 720p H.264, keyframe every 4 s | 10.2 | 29.8 |
+
+On a 4K clip with the frame number drawn into the picture, the monitor used to trail the playhead (and the sound) by a median of 24 frames and up to 63 (2.1 s). Now it shows the playhead's frame.
 
 ## Markers in Sequence Studio
 
