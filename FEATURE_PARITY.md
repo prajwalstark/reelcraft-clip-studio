@@ -313,6 +313,21 @@ Verified in Chromium on three colour-bar clips: clip 1 styled (50 % scale, 15° 
 
 Verified in Chromium with the real Fast model on a 31-second spoken clip on V1: it added 12 captions on V3 in 14 s ("Welcome to RealForge." / "Today we are turning one long" / …), each with one spoken time per word; at 5.0 s the monitor showed "Today we are" — the caption that starts at 4.37 s revealing its words as they're said. Undo removed all 12 in one step and Redo restored them; running it again (8 s with the model loaded) replaced them, leaving 12; and Apply this style to all captions turned every caption amber. Unit tests cover cue→clip conversion (frames, no overlaps, range clipping), replacing, the clip limit, locked/audio tracks, wrapping for portrait frames, spoken-reveal timing and save/load.
 
+## Subtitle files in Sequence Studio
+
+The **Subtitle files** section at the bottom of the **Auto-captions** panel saves the sequence's captions as subtitle files and brings subtitle files in.
+
+- **Download .srt / .vtt:** **Captions** exports the caption titles (from Auto-captions or an import); **All titles** exports every title clip, captions included. Only tracks that are shown count, so titles on a hidden track are left out. Cues are in timeline order with millisecond times (frame-accurate at 24 and 30 fps), keep each caption's line breaks and drop blank lines (which would end a cue early).
+  - **SubRip (.srt):** numbered cues, `HH:MM:SS,mmm` times and Windows line ends, which most players and editors expect. SubRip has no escape for `<`, so text that looks like a tag (for example `<laughs>`) gets single angle quotes (`‹laughs›`); players would otherwise hide it as formatting.
+  - **WebVTT (.vtt):** `&`, `<` and `>` are escaped. **Word timings in .vtt** (on by default; available when a caption has spoken word timings) adds a timestamp before each word after the first (`Hello <00:00:01.500>there`), so players that support it reveal the words as they're spoken, like the **Word by word, as spoken** reveal.
+  - `-->` inside text becomes `→`, so it can't be read as a timing line.
+- **Import .srt / .vtt…:** adds each subtitle as a caption title on the panel's **Put captions on** track with its **Look** and the project's brand kit, as auto-captions would, revealed as whole captions. With **Replace earlier auto-captions here** ticked, captions on that track from the first subtitle to the last are replaced; other titles are never touched.
+  - WebVTT voice, styling and timestamp tags are removed, character references (`&amp;`, `&#x2014;`) decoded, and NOTE, STYLE and REGION blocks skipped. In SubRip only formatting tags (`<i>`, `<b>`, `<u>`, `<font>`) and position codes (`{\an8}`) are removed, so other text in angle brackets stays.
+  - A file timed from 1 hour (broadcast timecode) is moved to the start of the sequence. Subtitles past the 3-minute limit are left out, and the toast says how many. A subtitle that overlaps the next is shortened to end where the next begins.
+  - It's one undo step, and it's refused on a locked track, for an empty file, or when every subtitle starts after the limit.
+
+Verified in Chromium: importing an SRT with 3 subtitles (one at 4:00) onto V3 with the Boxed look added 2 boxed captions at frames 30 and 90 ("<i>Hello</i> there" → "Hello there", "Second <one> & more" kept), and the toast said 1 was left out. Downloading gave `Untitled_sequence-captions.srt` (`Second ‹one› & more`) and `.vtt` (`Second &lt;one&gt; &amp; more`), and ffmpeg read both back. A VTT over the second caption replaced it ("Replaced 1 earlier caption"), and Undo restored it. A file timed from 01:00:10 landed at 10 s. **All titles** exported 4 cues, including a ＋ Title. Import is disabled while V3 is locked, and the section fits a 390 px screen. Chromium's own WebVTT parser read an exported file with word timings as two timestamp tags and the text "Hello there world". Unit tests cover cue collection (order, hidden tracks, blank lines), SRT/VTT times and escaping, word-timing tags, parsing both formats, the 1-hour shift, the limit, replacing, locked tracks and SRT/VTT round trips.
+
 ## Playback keys in Sequence Studio
 
 Sequence Studio plays and moves around the timeline from the keyboard, as professional editors do. The keys work anywhere except while typing in a text field.

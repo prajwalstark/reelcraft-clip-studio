@@ -2544,6 +2544,7 @@ export default function SequenceStudio({ active = true }: { active?: boolean }) 
               disabled={!!busy}
               aria-pressed={autocap}
               aria-expanded={autocap}
+              title="Transcribe captions on this device, or import / download .srt and .vtt subtitle files"
               onClick={() => {
                 setAutocap((v) => !v);
                 setSmartcut(false);
