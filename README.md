@@ -4,6 +4,8 @@
 
 **Auto-captions:** Captions → Auto-captions transcribes a clip or the whole video on-device with Whisper (nothing is uploaded) and turns it into editable, timed captions. See [FEATURE_PARITY.md](FEATURE_PARITY.md#auto-captions).
 
+**Auto-reframe:** Frame → Auto-reframe keeps faces, people or the most eye-catching part of a landscape video inside a 9:16 or 1:1 crop, with smooth pans, cuts at scene changes and editable keyframes. It runs on this device (face and object models download once; a no-download mode follows visual interest). See [FEATURE_PARITY.md](FEATURE_PARITY.md#auto-reframe-in-the-shorts-editor).
+
 **Scopes:** Color → Scopes adds a live waveform, RGB parade, vectorscope and histogram of the graded frame (titles and captions excluded). See [FEATURE_PARITY.md](FEATURE_PARITY.md#scopes).
 
 **Colour wheels & curves:** Color → Colour wheels & curves adds Resolve-style Lift/Gamma/Gain/Offset wheels, temperature/tint, contrast with pivot, saturation, and Custom / Hue vs Hue / Hue vs Sat / Luma vs Sat curves, basic correction (exposure, highlights, shadows, whites, blacks, vibrance) and an HSL secondary with a matte view, rendered on the GPU identically in preview and export. See [FEATURE_PARITY.md](FEATURE_PARITY.md#colour-wheels-and-curves).

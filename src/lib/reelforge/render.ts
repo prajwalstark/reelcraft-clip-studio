@@ -8,6 +8,7 @@ import { getLook } from "./grading/library";
 // Browser-only frame compositor shared by preview and export.
 import { activeCaptions, computeLayout, type Caption, type CaptionStyle, type Clip, type Framing } from "./core";
 import { captionWords, layoutWords, popScale, wordPhases } from "./caption-words";
+import { reframedFraming } from "./reframe";
 
 export const CAPTION_FONT = '"Instrument Sans", system-ui, sans-serif';
 
@@ -55,13 +56,10 @@ export function pictureLayout(
   clip?: Clip,
 ) {
   const motion = clip ? templateFrame(clip, t) : null;
-  return computeLayout(
-    iw,
-    ih,
-    outW,
-    outH,
-    motion ? { ...framing, zoom: framing.zoom * motion.zoom } : framing,
-  );
+  let f = motion ? { ...framing, zoom: framing.zoom * motion.zoom } : framing;
+  // Auto-reframe: centre the crop on the path's point at this moment.
+  if (clip?.reframe) f = reframedFraming(clip, f, t, iw, ih, outW, outH);
+  return computeLayout(iw, ih, outW, outH, f);
 }
 
 export function drawFrame(

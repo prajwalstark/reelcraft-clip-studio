@@ -1,6 +1,7 @@
 import { readColorGrade } from "./grading/primaries";
 import { lookRefOf } from "./grading/job";
 import { normalizeTemplate } from "./templates";
+import { readReframe } from "./reframe";
 import {
   ASPECTS,
   clipCaptions,
@@ -220,8 +221,10 @@ export function readProject(value: unknown): Project {
       grade: rawGrade,
       colorGrade: rawColor,
       cuts: _rawCuts,
+      reframe: rawReframe,
       ...rest
     } = c;
+    const reframe = readReframe(rawReframe, duration);
     const colorGrade = readColorGrade(rawColor);
     const template = normalizeTemplate(rawTemplate);
     const grade =
@@ -235,6 +238,7 @@ export function readProject(value: unknown): Project {
       ...(colorGrade ? { colorGrade } : {}),
       speed: speedOf(c),
       ...(cutsOf(c).length ? { cuts: cutsOf(c) } : {}),
+      ...(reframe ? { reframe } : {}),
       color: colorOf(c),
       audio: audioOf(c),
       overlay: titleOf(c),

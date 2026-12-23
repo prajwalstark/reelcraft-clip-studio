@@ -34,6 +34,7 @@ import { SourceMenu } from "./SourceMenu";
 import { ANIMATIONS } from "@/lib/reelforge/caption-words";
 import { Timeline } from './Timeline';
 import { pickVideo } from "./EmptyStage";
+import { AutoReframe, FocusControls } from "./ReframePanel";
 
 function pickFile(accept: string, cb: (f: File) => void) {
   const i = document.createElement("input");
@@ -403,8 +404,8 @@ function FrameTab({ clip }: { clip: Clip }) {
         </div>
       </div>
       <Range label="Zoom" value={f.zoom} min={1} max={3} step={0.01} onChange={(n) => set({ zoom: n })} />
-      <Range label="Focus X" value={f.fx} min={0} max={1} step={0.01} onChange={(n) => set({ fx: n })} />
-      <Range label="Focus Y" value={f.fy} min={0} max={1} step={0.01} onChange={(n) => set({ fy: n })} />
+      <FocusControls clip={clip} set={set} />
+      <AutoReframe key={clip.id} clip={clip} />
       <Button
         size="sm"
         variant="secondary"

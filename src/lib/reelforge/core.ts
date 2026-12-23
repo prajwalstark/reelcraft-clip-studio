@@ -2,6 +2,7 @@
 import type { ColorGrade } from "./grading/primaries";
 
 import type { TemplateSettings } from "./templates";
+import type { Reframe } from "./reframe";
 import type { ColorSettings, AudioSettings, TitleSettings, Marker, ExportSettings } from "./editing";
 export type Aspect = "9:16" | "1:1" | "16:9";
 export const ASPECTS: Record<Aspect, { w: number; h: number; label: string }> = {
@@ -34,6 +35,8 @@ export interface Clip {
   colorGrade?: ColorGrade | undefined;
   /** Stretches removed from inside the clip (source seconds), e.g. by Smart cut. */
   cuts?: [number, number][] | undefined;
+  /** Auto-reframe: where the crop is centred over time (overrides Focus X/Y while present). */
+  reframe?: Reframe | undefined;
 }
 export interface GradeSettings {
   lookId: string | null;
